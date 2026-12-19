@@ -1,0 +1,32 @@
+# rpi-sd-port: read files from a FAT32 partition through vfscore (fatro.c), on the Pi 5's SD card (rpisd.c from
+# ../rpi-baremetal-port) or on QEMU's virtio-blk (README)
+
+config APPRPISD
+	bool
+	default y
+
+config APPRPISD_RESULT
+	bool "Leave the results at the top of RAM (bare metal)"
+	default n
+	depends on KVM_VMM_RPI
+
+config APPRPISD_WDT
+	bool "Use the Pi 5 watchdog and send the output to UART0 too (bare metal)"
+	default n
+	depends on KVM_VMM_RPI
+
+config RPISD
+	bool "Read-only block device for the Pi 5 SD card (../rpi-baremetal-port/rpisd.c)"
+	default n
+	depends on KVM_VMM_RPI
+	select LIBUKBLKDEV
+
+config RPISD_PIO
+	bool "Read by PIO (CMD17) instead of ADMA2"
+	default n
+	depends on RPISD
+
+config RPISD_DMA_OFFSET
+	hex "Address offset of memory as seen by the SD controller's DMA"
+	default 0x0
+	depends on RPISD

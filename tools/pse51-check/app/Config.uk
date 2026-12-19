@@ -1,0 +1,29 @@
+# pse51-test: call PSE51 functions on Unikraft + musl and print OK / NG per item
+config APPPSE51TEST
+	bool
+	default y
+	select LIBMUSL
+	select LIBUKBOOT
+	select LIBUKALLOC
+	select LIBSYSCALL_SHIM
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBPOSIX_PROCESS_MULTITHREADING
+	select LIBPOSIX_FUTEX
+	select LIBPOSIX_TIME
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+	select LIBUKMMAP if !LIBPOSIX_MMAP
+
+config APPPSE51TEST_RPI
+	bool "Raspberry Pi 5 bare metal: watchdog, console copy in RAM, reboot at the end"
+	default n
+	depends on KVM_VMM_RPI
+	select LIBUKCONSOLE
+	select LIBUKPM
+	help
+	  Adds ../../../rpi-net-port/rpiwdt.c (BCM2712 watchdog, 15 s, extended at each
+	  result line) and ramlog.c (console output copied to RAM at 0x1fff40000, read from
+	  Linux with rpi-baremetal-port/pi-ramlog.py), and reboots via PSCI when the test ends.
+	  A stall resets the board through the watchdog. Either way the one-time tryboot
+	  returns to Linux.

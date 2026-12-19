@@ -1,0 +1,95 @@
+################################################################################
+# lighttpd 1.4.76 (HTTP-only, single-process, poll backend) for Unikraft
+#
+# Source list mirrors src/Makefile.am for the LIGHTTPD_STATIC server build:
+#   src = server.c response.c connections.c h1.c sock_addr_cache.c network.c
+#         network_write.c fdevent_impl.c http_range.c data_config.c
+#         configfile.c configparser.c
+#   + common_src + statically linked mod_*.c
+# h2.c / ls-hpack / algo_xxhash.c are NOT linked: HTTP/2 is disabled
+# (plugin.c gracefully clears srvconf.h2proto when mod_h2 is absent).
+#
+# configparser.c/.h are pre-generated with the bundled lemon tool:
+#   gcc -o lemon src/lemon.c && ./lemon -q -Tsrc/lempar.c src/configparser.y
+#
+# Build glue headers (config.h, plugin-static.h) live in $(APPLIGHTTPD_BASE)/
+# src-glue and are found via the CINCLUDES search path.
+################################################################################
+
+$(eval $(call addlib_s,applighttpd,$(CONFIG_APPLIGHTTPD)))
+
+LHTTPD_DIR := $(APPLIGHTTPD_BASE)/src/lighttpd/src
+
+# === Core server (Makefile.am "src") =========================================
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/server.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/response.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/connections.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/h1.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/sock_addr_cache.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/network.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/network_write.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/fdevent_impl.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_range.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/data_config.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/configfile.c
+APPLIGHTTPD_SRCS-y += $(APPLIGHTTPD_BASE)/src-glue/configparser.c
+
+# === common_src (Makefile.am) ================================================
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/base64.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/buffer.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/burl.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/log.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_header.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_kv.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/keyvalue.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/chunk.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_chunk.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/fdevent.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/fdevent_fdnode.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/gw_backend.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/stat_cache.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_etag.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/array.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/algo_md5.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/algo_sha1.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/algo_splaytree.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/configfile-glue.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http-header-glue.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_cgi.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/http_date.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/plugin.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/reqpool.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/request.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/sock_addr.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/rand.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/fdlog_maint.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/fdlog.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/sys-setjmp.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/ck.c
+
+# === Static modules (must match src-glue/plugin-static.h) ====================
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/mod_access.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/mod_indexfile.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/mod_staticfile.c
+APPLIGHTTPD_SRCS-y += $(LHTTPD_DIR)/mod_dirlisting.c
+
+# === Include paths (CINCLUDES — Unikraft convention) =========================
+# src-glue first: provides config.h and plugin-static.h
+APPLIGHTTPD_CINCLUDES-y += -I$(APPLIGHTTPD_BASE)/src-glue
+APPLIGHTTPD_CINCLUDES-y += -I$(LHTTPD_DIR)
+
+# === Compilation flags =======================================================
+APPLIGHTTPD_CFLAGS-y += -DHAVE_CONFIG_H
+APPLIGHTTPD_CFLAGS-y += -D_GNU_SOURCE
+APPLIGHTTPD_CFLAGS-y += -DLIGHTTPD_STATIC
+# Relax warnings (iterative porting)
+APPLIGHTTPD_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPLIGHTTPD_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPLIGHTTPD_CFLAGS-y += -Wno-unused-function -Wno-unused-label
+APPLIGHTTPD_CFLAGS-y += -Wno-format -Wno-format-security
+APPLIGHTTPD_CFLAGS-y += -Wno-implicit-function-declaration
+APPLIGHTTPD_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+APPLIGHTTPD_CFLAGS-y += -Wno-deprecated-declarations
+APPLIGHTTPD_CFLAGS-y += -Wno-pointer-sign -Wno-discarded-qualifiers
+APPLIGHTTPD_CFLAGS-y += -Wno-incompatible-pointer-types
+APPLIGHTTPD_CFLAGS-y += -Wno-pointer-arith

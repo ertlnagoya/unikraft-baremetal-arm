@@ -1,0 +1,540 @@
+lib-musl (Unikraft's glue around musl 1.2.3) for 32-bit Arm on Armv7-M (Cortex-M4).
+
+Glue: arch/arm/__clone.S puts fn and arg at the top of the child stack for posix-process's
+clone_setup_child_ctx() (patches-unikraft/08). The TCB is exactly sizeof(struct pthread), 112
+bytes on 32-bit Arm (musl finds it at tlsp - sizeof(struct pthread); __uk_init_tls.c checks it),
+and does not overlap the 8 bytes after the thread pointer, as on arm64.
+Source lists: the arm entries named files of older musl versions (memcpy_le.S,
+__aeabi_read_tp_c.c) and left out the math data tables; the math list is now the arm64 one
+without its assembly. __aeabi_read_tp (the platform's) and atomics.s (Linux kuser helpers) are
+not built; the assembly is built with -mimplicit-it=always (Thumb-2 IT blocks, as musl's own build
+does); dlsym_time64.S is added (32-bit dlfcn.h redirects dlsym).
+musl patches: 0021 reads the thread pointer with __aeabi_read_tp on M-profile; 0022 passes 64-bit
+arguments as one value and makes every time system call the time64 one (Unikraft's handlers use
+musl's 64-bit time_t structures and the arm64 numbering); 0023 gives struct kstat the layout of
+struct stat (the handler wrote a struct stat into the smaller kernel structure and overran the
+stack of fstatat).
+
+diff --git a/Makefile.uk b/Makefile.uk
+index 5a984f3..184420f 100644
+--- a/Makefile.uk
++++ b/Makefile.uk
+@@ -37,8 +37,17 @@
+ # Please refer to ./arch/Makefile.rules for more details.
+ # For this version of Musl the size of "struct pthread" is 200.
+ ################################################################################
++# On 32-bit Arm, struct pthread is smaller (pointers and longs are 4 bytes),
++# and the TCB must have exactly its size: musl finds the TCB at
++# tlsp - sizeof(struct pthread). __uk_init_tls.c checks the value.
+ ifeq ($(CONFIG_LIBMUSL),y)
+-$(eval $(call ukarch_tls_tcb_reserve,200))
++ifeq (arm,$(CONFIG_UK_ARCH))
++LIBMUSL_TCB_SIZE = 112
++else
++LIBMUSL_TCB_SIZE = 200
++endif
++$(eval $(call ukarch_tls_tcb_reserve,$(LIBMUSL_TCB_SIZE)))
++LIBMUSLGLUE_CFLAGS-y += -DLIBMUSL_TCB_SIZE=$(LIBMUSL_TCB_SIZE)
+ endif
+ 
+ ################################################################################
+@@ -46,7 +55,7 @@ endif
+ # at the end of the TCB. See: https://www.openwall.com/lists/musl/2018/06/01/14
+ ################################################################################
+ ifeq ($(CONFIG_LIBMUSL),y)
+-ifeq (arm64,$(CONFIG_UK_ARCH))
++ifneq (,$(filter arm arm64,$(CONFIG_UK_ARCH)))
+ $(eval $(call aarch64_no_reserved_tcb_overlap))
+ endif
+ endif
+@@ -153,6 +162,10 @@ LIBMUSL_CFLAGS-y += -DUK_LIBC_SYSCALLS=0
+ LIBMUSL_CFLAGS-y += -D_XOPEN_SOURCE=700
+ LIBMUSL_CFLAGS-y += $(LIBMUSL_HDRS_FLAGS-y)
+ LIBMUSL_ASFLAGS-y += -Wno-unused-command-line-argument
++# musl's 32-bit Arm assembly is written for ARM state; in Thumb-2 its
++# conditional instructions need IT blocks, which musl's own build lets the
++# assembler insert
++LIBMUSL_ASFLAGS-$(CONFIG_ARCH_ARM_32) += -Wa,-mimplicit-it=always
+ 
+ # musl cannot rely on a libc library. Therefore, compile it as freestanding
+ # code.
+diff --git a/Makefile.uk.musl.fenv b/Makefile.uk.musl.fenv
+index 71b7c91..1c6d685 100644
+--- a/Makefile.uk.musl.fenv
++++ b/Makefile.uk.musl.fenv
+@@ -9,7 +9,9 @@ LIBMUSL_FENV_SRCS-y += $(LIBMUSL)/src/fenv/fesetround.c
+ LIBMUSL_FENV_SRCS-y += $(LIBMUSL)/src/fenv/feupdateenv.c
+ 
+ ifeq (arm,$(CONFIG_UK_ARCH))
++ifeq ($(CONFIG_FPU),y)
+ LIBMUSL_FENV_SRCS-y += $(LIBMUSL)/src/fenv/arm/fenv-hf.S|arm
++endif
+ LIBMUSL_FENV_SRCS-y += $(LIBMUSL)/src/fenv/arm/fenv.c|arm
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
+ LIBMUSL_FENV_SRCS-y += $(LIBMUSL)/src/fenv/aarch64/fenv.s|aarch64
+diff --git a/Makefile.uk.musl.ldso b/Makefile.uk.musl.ldso
+index 7390bf2..046406c 100644
+--- a/Makefile.uk.musl.ldso
++++ b/Makefile.uk.musl.ldso
+@@ -19,6 +19,8 @@ LIBMUSL_LDSO_SRCS-y += $(LIBMUSL)/src/ldso/dlopen.c
+ 
+ ifeq (arm,$(CONFIG_UK_ARCH))
+ LIBMUSL_LDSO_SRCS-y += $(LIBMUSL)/src/ldso/arm/dlsym.s|arm
++# 32-bit: dlfcn.h redirects dlsym to __dlsym_time64 (64-bit time_t)
++LIBMUSL_LDSO_SRCS-y += $(LIBMUSL)/src/ldso/arm/dlsym_time64.S|arm
+ LIBMUSL_LDSO_SRCS-y += $(LIBMUSL)/src/ldso/arm/find_exidx.c|arm
+ LIBMUSL_LDSO_SRCS-y += $(LIBMUSL)/src/ldso/tlsdesc.c
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
+diff --git a/Makefile.uk.musl.math b/Makefile.uk.musl.math
+index 0a189e8..a6cbd62 100644
+--- a/Makefile.uk.musl.math
++++ b/Makefile.uk.musl.math
+@@ -749,35 +749,244 @@ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/aarch64/sqrtf.c|aarch64
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/aarch64/trunc.c|aarch64
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/aarch64/truncf.c|aarch64
+ else ifeq (arm,$(CONFIG_UK_ARCH))
++# Same as arm64 without its assembly; the functions arm64 replaces come from
++# the generic sources, except those musl has for 32-bit Arm
++# reset sources proviously added
++LIBMUSL_MATH_SRCS-y =
++# base sources (skips the ones replaced by aarch64)
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acos.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acosf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acosh.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acoshf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acoshl.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acosl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asin.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asinf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asinh.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asinhf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asinhl.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asinl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atan2.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atan2f.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atan2l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atan.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atanf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atanh.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atanhf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atanhl.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/atanl.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/expm1l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cbrt.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cbrtf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cbrtl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ceill.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/copysign.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/copysignf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/copysignl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__cos.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cos.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__cosdf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cosf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cosh.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/coshf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/coshl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__cosl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/cosl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/erf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/erff.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/erfl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp10.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp10f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp10l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp2.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp2f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp2f_data.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp2l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/exp_data.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/expf.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/expl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/expm1.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/expm1f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/expm1l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__expo2.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__expo2f.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fabsl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fdim.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fdimf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fdiml.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/finite.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/finitef.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/floorl.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ceill.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/truncl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmal.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmaxl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fminl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmod.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmodf.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmodl.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lrintf.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llrint.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llrintf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__fpclassify.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__fpclassifyf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__fpclassifyl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/frexp.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/frexpf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/frexpl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/hypot.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/hypotf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/hypotl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ilogb.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ilogbf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ilogbl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__invtrigl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/j0.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/j0f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/j1.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/j1f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/jn.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/jnf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ldexp.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ldexpf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ldexpl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lgamma.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lgammaf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lgammaf_r.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lgammal.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lgamma_r.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llrintl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llroundl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log10.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log10f.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log10l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log1p.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log1pf.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log1pl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log2.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log2_data.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log2f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log2f_data.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log2l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/logb.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/logbf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/logbl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/log_data.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/logf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/logf_data.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/logl.c
+-LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lrint.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lrintl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lroundl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_divzero.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_divzerof.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_invalid.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_invalidf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_invalidl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_oflow.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_oflowf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_uflow.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_uflowf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_xflow.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__math_xflowf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/modf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/modff.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/modfl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nan.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nanf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nanl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nearbyintl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nextafter.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nextafterf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nextafterl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nexttoward.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nexttowardf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nexttowardl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__polevll.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/pow.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/pow_data.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/powf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/powf_data.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/powl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/remainder.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/remainderf.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/remainderl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__rem_pio2.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__rem_pio2f.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__rem_pio2_large.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__rem_pio2l.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/remquo.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/remquof.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/remquol.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/rintl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/roundl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalb.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalbf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalbln.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalblnf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalblnl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalbn.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalbnf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/scalbnl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__signbit.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__signbitf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__signbitl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/signgam.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/significand.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/significandf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__sin.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sin.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sincos.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sincosf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sincosl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__sindf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sinf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sinh.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sinhf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sinhl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__sinl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sinl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sqrt_data.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/sqrtl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__tan.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tan.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__tandf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tanf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tanh.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tanhf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tanhl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/__tanl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tanl.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tgamma.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tgammaf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/tgammal.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/truncl.c
++# aarch64 specific sources
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ceil.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/ceilf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/floor.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/floorf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmax.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmaxf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fmin.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/fminf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llrint.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llrintf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llround.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/llroundf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lrint.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lrintf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lround.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/lroundf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nearbyint.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/nearbyintf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/rint.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/rintf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/round.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/roundf.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/trunc.c
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/truncf.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/arm/fabs.c|arm
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/arm/fabsf.c|arm
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/arm/sqrt.c|arm
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/arm/sqrtf.c|arm
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/arm/fma.c|arm
++LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/arm/fmaf.c|arm
+ else
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/acosl.c
+ LIBMUSL_MATH_SRCS-y += $(LIBMUSL)/src/math/asinl.c
+diff --git a/Makefile.uk.musl.string b/Makefile.uk.musl.string
+index 7b5b83f..972139b 100644
+--- a/Makefile.uk.musl.string
++++ b/Makefile.uk.musl.string
+@@ -89,8 +89,7 @@ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/wmemset.c
+ ifeq (arm,$(CONFIG_UK_ARCH))
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/arm/__aeabi_memcpy.s|arm
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/arm/__aeabi_memset.s|arm
+-LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/arm/memcpy.c|arm
+-LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/arm/memcpy_le.S|arm
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memcpy.c|arm
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmove.c|arm
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memset.c|arm
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
+diff --git a/Makefile.uk.musl.thread b/Makefile.uk.musl.thread
+index 83f3458..ddc1c8c 100644
+--- a/Makefile.uk.musl.thread
++++ b/Makefile.uk.musl.thread
+@@ -162,9 +162,9 @@ LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/i386/tls.s|i386
+ else ifeq (x86_64,$(CONFIG_UK_ARCH))
+ LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/x86_64/syscall_cp.s|x86_64
+ else ifeq (arm,$(CONFIG_UK_ARCH))
+-LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/arm/__aeabi_read_tp.s|arm
+-LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/arm/__aeabi_read_tp_c.c|arm
+-LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/arm/atomics.s|arm
++# __aeabi_read_tp comes from the platform (Armv7-M has no thread pointer
++# register), and atomics.s (Linux kuser helpers, cp15) is not used on Armv7:
++# atomic_arch.h uses ldrex/strex and dmb inline there
+ LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/arm/syscall_cp.s|arm
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
+ LIBMUSL_THREAD_SRCS-y += $(LIBMUSL)/src/thread/aarch64/__unmapself.s|aarch64
+diff --git a/__uk_init_tls.c b/__uk_init_tls.c
+index 0cddb83..8371765 100644
+--- a/__uk_init_tls.c
++++ b/__uk_init_tls.c
+@@ -86,6 +86,9 @@
+  * map + size ----------------------------------------------------------
+  */
+ 
++_Static_assert(sizeof(struct pthread) == LIBMUSL_TCB_SIZE,
++	       "LIBMUSL_TCB_SIZE (Makefile.uk) must be sizeof(struct pthread)");
++
+ static const size_t __uk_tsd_size = sizeof(void *) * PTHREAD_KEYS_MAX;
+ 
+ void *__uk_copy_tls(unsigned char *mem)
+diff --git a/arch/arm/__clone.S b/arch/arm/__clone.S
+new file mode 100644
+index 0000000..974fa26
+--- /dev/null
++++ b/arch/arm/__clone.S
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* __clone(fn, stack, flags, arg, ptid, tls, ctid) for 32-bit Arm (Thumb).
++ * fn and arg are stored at the top of the child stack, where
++ * clone_setup_child_ctx() (posix-process arch/arm/clone.c) picks them up.
++ */
++#include <uk/syscall.h>
++
++	.syntax unified
++	.thumb
++	.global __clone
++	.type __clone, %function
++	.thumb_func
++__clone:
++	push	{r4, lr}
++	bic	r1, r1, #7
++	stmdb	r1!, {r0, r3}		/* child sp[0] = fn, sp[1] = arg */
++	mov	r0, r2			/* flags */
++	ldr	r2, [sp, #8]		/* ptid */
++	ldr	r3, [sp, #12]		/* tls */
++	ldr	r4, [sp, #16]		/* ctid */
++	sub	sp, sp, #8
++	str	r4, [sp]
++	bl	uk_syscall_e_clone	/* only the parent returns here */
++	add	sp, sp, #8
++	pop	{r4, pc}
+diff --git a/patches/0021-arm-M-profile-get-tp.patch b/patches/0021-arm-M-profile-get-tp.patch
+new file mode 100644
+index 0000000..d5dd74e
+--- /dev/null
++++ b/patches/0021-arm-M-profile-get-tp.patch
+@@ -0,0 +1,22 @@
++Subject: [PATCH] arm: read the thread pointer with __aeabi_read_tp on M-profile
++
++Armv7-M has no cp15 thread register and no Linux kuser helpers.
++
++--- a/arch/arm/pthread_arch.h
+++++ b/arch/arm/pthread_arch.h
++@@ -1,4 +1,14 @@
++-#if ((__ARM_ARCH_6K__ || __ARM_ARCH_6KZ__ || __ARM_ARCH_6ZK__) && !__thumb__) \
+++#if __ARM_ARCH_PROFILE == 'M'
+++
+++/* Armv7-M has neither the cp15 thread register nor the Linux kuser
+++ * helpers; the platform provides __aeabi_read_tp (Unikraft mps2) */
+++static inline uintptr_t __get_tp()
+++{
+++	extern uintptr_t __aeabi_read_tp(void);
+++	return __aeabi_read_tp();
+++}
+++
+++#elif ((__ARM_ARCH_6K__ || __ARM_ARCH_6KZ__ || __ARM_ARCH_6ZK__) && !__thumb__) \
++  || __ARM_ARCH_7A__ || __ARM_ARCH_7R__ || __ARM_ARCH >= 7
++ 
++ static inline uintptr_t __get_tp()
+diff --git a/patches/0022-arm-unikraft-syscall-args.patch b/patches/0022-arm-unikraft-syscall-args.patch
+new file mode 100644
+index 0000000..c09327b
+--- /dev/null
++++ b/patches/0022-arm-unikraft-syscall-args.patch
+@@ -0,0 +1,47 @@
++Subject: [PATCH] arm: pass 64-bit and time arguments as Unikraft handlers take them
++
++On Unikraft, 32-bit Arm uses the arm64 system call numbering and handlers
++that take one long per argument and musl's 64-bit time_t structures.
++
++--- a/arch/arm/syscall_arch.h
+++++ b/arch/arm/syscall_arch.h
++@@ -1,8 +1,35 @@
++-#define __SYSCALL_LL_E(x) \
++-((union { long long ll; long l[2]; }){ .ll = x }).l[0], \
++-((union { long long ll; long l[2]; }){ .ll = x }).l[1]
++-#define __SYSCALL_LL_O(x) 0, __SYSCALL_LL_E((x))
+++/* Unikraft: system calls are function calls into Unikraft's handlers, which
+++ * take each argument as one long (uk_syscall_arg_t) and use the arm64
+++ * numbering. A 64-bit argument is passed as one value, as on aarch64 (offsets
+++ * are cut to 32 bits), not split into a register pair. */
+++#define __SYSCALL_LL_E(x) (x)
+++#define __SYSCALL_LL_O(x) (x)
++ 
+++/* The handlers use musl's own structures, whose time_t is 64-bit, so every
+++ * time-related system call is the time64 one: musl then takes the
+++ * "time64-only" paths (SYS_x == SYS_x_time64) instead of converting to
+++ * 32-bit kernel structures. */
+++#define SYS_clock_gettime64 SYS_clock_gettime
+++#define SYS_clock_settime64 SYS_clock_settime
+++#define SYS_clock_adjtime64 SYS_clock_adjtime
+++#define SYS_clock_getres_time64 SYS_clock_getres
+++#define SYS_clock_nanosleep_time64 SYS_clock_nanosleep
+++#define SYS_timer_gettime64 SYS_timer_gettime
+++#define SYS_timer_settime64 SYS_timer_settime
+++#define SYS_timerfd_gettime64 SYS_timerfd_gettime
+++#define SYS_timerfd_settime64 SYS_timerfd_settime
+++#define SYS_utimensat_time64 SYS_utimensat
+++#define SYS_pselect6_time64 SYS_pselect6
+++#define SYS_ppoll_time64 SYS_ppoll
+++#define SYS_recvmmsg_time64 SYS_recvmmsg
+++#define SYS_mq_timedsend_time64 SYS_mq_timedsend
+++#define SYS_mq_timedreceive_time64 SYS_mq_timedreceive
+++#define SYS_semtimedop_time64 SYS_semtimedop
+++#define SYS_rt_sigtimedwait_time64 SYS_rt_sigtimedwait
+++#define SYS_futex_time64 SYS_futex
+++#define SYS_sched_rr_get_interval_time64 SYS_sched_rr_get_interval
+++#define SYS_io_pgetevents_time64 SYS_io_pgetevents
+++
++ #ifdef __thumb__
++ 
++ /* Avoid use of r7 in asm constraints when producing thumb code,
+diff --git a/patches/0023-arm-unikraft-kstat.patch b/patches/0023-arm-unikraft-kstat.patch
+new file mode 100644
+index 0000000..02f2330
+--- /dev/null
++++ b/patches/0023-arm-unikraft-kstat.patch
+@@ -0,0 +1,34 @@
++Subject: [PATCH] arm: struct kstat with the layout of struct stat for Unikraft
++
++Unikraft's stat handlers write musl's struct stat; the 32-bit kernel
++layout is smaller and the handler overran the caller's stack.
++
++--- a/arch/arm/kstat.h	2026-10-28 05:44:06
+++++ b/arch/arm/kstat.h	2026-10-28 05:44:06
++@@ -1,3 +1,6 @@
+++/* Unikraft: the stat handlers fill musl's own struct stat (bits/stat.h), not
+++ * the 32-bit kernel structure, so struct kstat has the same layout, with the
+++ * 64-bit time fields named as fstatat.c expects. */
++ struct kstat {
++ 	dev_t st_dev;
++ 	int __st_dev_padding;
++@@ -11,11 +14,15 @@
++ 	off_t st_size;
++ 	blksize_t st_blksize;
++ 	blkcnt_t st_blocks;
++-	long st_atime_sec;
+++	long __st_tim32[6];
+++	ino_t st_ino;
+++	time_t st_atime_sec;
++ 	long st_atime_nsec;
++-	long st_mtime_sec;
+++	int __st_atime_pad;
+++	time_t st_mtime_sec;
++ 	long st_mtime_nsec;
++-	long st_ctime_sec;
+++	int __st_mtime_pad;
+++	time_t st_ctime_sec;
++ 	long st_ctime_nsec;
++-	ino_t st_ino;
+++	int __st_ctime_pad;
++ };

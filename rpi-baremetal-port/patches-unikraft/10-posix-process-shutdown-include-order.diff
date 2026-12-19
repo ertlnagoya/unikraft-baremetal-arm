@@ -1,0 +1,26 @@
+diff --git a/lib/posix-process/shutdown.c b/lib/posix-process/shutdown.c
+index 0f4c711..0a8cf5d 100644
+--- a/lib/posix-process/shutdown.c
++++ b/lib/posix-process/shutdown.c
+@@ -7,11 +7,20 @@
+ #include <errno.h>
+ #include <signal.h>
+ 
++/* uk/config.h has to precede the first use of a CONFIG_ macro in this file.
++ * Upstream includes it below the guard that follows, so
++ * CONFIG_LIBPOSIX_PROCESS_SIGNAL is still undefined there and
++ * signal/signal.h is never included -- while the identical guard further
++ * down, which does sit after the include, evaluates true and compiles a call
++ * to pprocess_signal_send(). The build then fails with an implicit
++ * declaration of that function whenever CONFIG_LIBPOSIX_PROCESS_SIGNAL=y.
++ */
++#include <uk/config.h>
++
+ #if CONFIG_LIBPOSIX_PROCESS_SIGNAL
+ #include "signal/signal.h"
+ #endif /* CONFIG_LIBPOSIX_PROCESS_SIGNAL */
+ 
+-#include <uk/config.h>
+ #include <uk/init.h>
+ #include <uk/process.h>
+ 

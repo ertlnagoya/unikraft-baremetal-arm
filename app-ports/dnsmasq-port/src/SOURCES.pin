@@ -1,0 +1,4 @@
+DNSMASQ_VERSION=2.91
+source_url=https://thekelleys.org.uk/dnsmasq/dnsmasq-2.91.tar.gz
+tarball.sha256=2d26a048df452b3cfa7ba05efbbcdb19b12fe7a0388761eb5d00938624bd76c8
+fetched_at=2026-07-14T10:51:50Z

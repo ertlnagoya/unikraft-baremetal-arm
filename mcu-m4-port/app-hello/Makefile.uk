@@ -1,0 +1,7 @@
+################################################################################
+# hello — first boot of Unikraft on a Cortex-M4 (QEMU mps2-an386)
+################################################################################
+
+$(eval $(call addlib_s,apphello,$(CONFIG_APPHELLO)))
+
+APPHELLO_SRCS-y += $(APPHELLO_BASE)/main.c

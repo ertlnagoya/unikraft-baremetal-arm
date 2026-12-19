@@ -1,0 +1,42 @@
+lib-lwip: make the TCP window (TCP_WND), send buffer (TCP_SND_BUF) and window scale factor selectable in Kconfig
+(rpi-net-port, 2026-10-24. Defaults stay at the original values 262142, 1 MiB, 4)
+
+--- a/Config.uk
++++ b/Config.uk
+@@ -251,7 +251,23 @@
+ config LWIP_WND_SCALE
+ 	bool "Window scaling"
+ 	default y
++
++if LWIP_WND_SCALE
++config LWIP_WND_SCALE_FACTOR
++	int "Receive window scaling factor (TCP_RCV_SCALE, 0..14)"
++	default 4
++
++config LWIP_TCP_WND
++	int "TCP receive window (bytes)"
++	default 262142
++	help
++		Must be smaller than 0xffff << LWIP_WND_SCALE_FACTOR.
+ 
++config LWIP_TCP_SND_BUF
++	int "TCP send buffer (bytes)"
++	default 1048576
++endif
++
+ config LWIP_TCP_KEEPALIVE
+ 	bool "Keepalive"
+ 	default n
+--- a/include/lwipopts.h
++++ b/include/lwipopts.h
+@@ -183,8 +183,8 @@
+ #else
+ #define TCP_RCV_SCALE 4
+ #endif /* defined CONFIG_LWIP_WND_SCALE_FACTOR && CONFIG_LWIP_WND_SCALE_FACTOR >= 1 */
+-#define TCP_WND 262142
+-#define TCP_SND_BUF ( 1024 * 1024 )
++#define TCP_WND CONFIG_LWIP_TCP_WND
++#define TCP_SND_BUF CONFIG_LWIP_TCP_SND_BUF
+ 
+ #else /* CONFIG_LWIP_WND_SCALE */
+ /*

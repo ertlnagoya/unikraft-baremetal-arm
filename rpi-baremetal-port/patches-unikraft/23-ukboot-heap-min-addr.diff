@@ -1,0 +1,45 @@
+--- a/lib/ukboot/Config.uk
++++ b/lib/ukboot/Config.uk
+@@ -144,6 +144,18 @@
+ 	depends on LIBUKPAGING
+ 	depends on LIBUKBOOT_INITALLOC
+ 
++config LIBUKBOOT_HEAP_MIN_ADDR
++	hex "Leave free memory below this address out of the heap (experiment)"
++	default 0x0
++	depends on !LIBUKPAGING
++	depends on LIBUKBOOT_INITALLOC
++	help
++	  Without paging, the heap is built from the free memory regions in
++	  order, starting with the lowest. Regions that end at or below this
++	  address are skipped, and a region that crosses it is cut there. Used
++	  to measure whether the physical placement of the heap changes the
++	  speed. 0 uses all free memory.
++
+ # Hidden configuration option that specifies that scheduling should be
+ # initialized. The check for !LIBUKBOOT_INITNOSCHED is not sufficient, as
+ # the option is also not available if !LIBUKBOOT_INITALLOC is set. The
+--- a/lib/ukboot/boot.c
++++ b/lib/ukboot/boot.c
+@@ -223,6 +223,21 @@
+ #endif /* !CONFIG_UKPLAT_MEMRNAME */
+ 			    );
+ 
++#if CONFIG_LIBUKBOOT_HEAP_MIN_ADDR
++		if (md->vbase + md->len <= CONFIG_LIBUKBOOT_HEAP_MIN_ADDR)
++			continue;
++		if (md->vbase < CONFIG_LIBUKBOOT_HEAP_MIN_ADDR) {
++			__sz cut = CONFIG_LIBUKBOOT_HEAP_MIN_ADDR - md->vbase;
++
++			if (!a)
++				a = uk_alloc_init((void *)(md->vbase + cut),
++						  md->len - cut);
++			else
++				uk_alloc_addmem(a, (void *)(md->vbase + cut),
++						md->len - cut);
++			continue;
++		}
++#endif /* CONFIG_LIBUKBOOT_HEAP_MIN_ADDR */
+ 		if (!a)
+ 			a = uk_alloc_init((void *)md->vbase, md->len);
+ 		else

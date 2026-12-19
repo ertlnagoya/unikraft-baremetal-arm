@@ -1,0 +1,98 @@
+ukdebug for 32-bit Arm: uk/arch/crash.h (UDF) and uk_crash_populate_descr(). Also builds
+crashsup.c and adds the arch include path without the crash screen, because crash.c and
+uk/assert.h need them in any case (this also affects arm64 and x86_64 builds without it).
+
+diff --git a/lib/ukdebug/Makefile.uk b/lib/ukdebug/Makefile.uk
+index 326935f..f0bf6bc 100644
+--- a/lib/ukdebug/Makefile.uk
++++ b/lib/ukdebug/Makefile.uk
+@@ -8,8 +8,10 @@ LIBUKDEBUG_CINCLUDES-y  += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)
+ LIBUKDEBUG_CXXINCLUDES-y  += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)
+ LIBUKDEBUG_ASINCLUDES-y  += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)
+ 
+-CINCLUDES-$(CONFIG_LIBUKDEBUG_CRASH_SCREEN)   += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/include
+-CXXINCLUDES-$(CONFIG_LIBUKDEBUG_CRASH_SCREEN) += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/include
++# uk/assert.h always includes uk/arch/crash.h, so the path is needed even
++# without the crash screen
++CINCLUDES-$(CONFIG_LIBUKDEBUG)   += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/include
++CXXINCLUDES-$(CONFIG_LIBUKDEBUG) += -I$(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/include
+ 
+ LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_GDBSTUB) += $(LIBUKDEBUG_BASE)/gdbstub.c|isr
+ LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_GDBSTUB) += $(LIBUKDEBUG_BASE)/gdbtargetxml.ld
+@@ -17,7 +19,8 @@ LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_GDBSTUB) += $(LIBUKDEBUG_BASE)/gdbtargetxml.
+ LIBUKDEBUG_GDBTARGETXML_CDEPS += $(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/target.xml
+ LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_GDBSTUB) += $(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/gdbsup.c|isr
+ 
+-LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_CRASH_SCREEN) += $(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/crashsup.c
++# crash.c calls uk_crash_populate_descr() with or without the crash screen
++LIBUKDEBUG_SRCS-y += $(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/crashsup.c
+ LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_CRASH_SCREEN) += $(LIBUKDEBUG_BASE)/arch/$(CONFIG_UK_ARCH)/dumpsup.c
+ LIBUKDEBUG_SRCS-$(CONFIG_LIBUKDEBUG_CRASH_SCREEN) += $(LIBUKDEBUG_BASE)/crashdump.c
+ 
+diff --git a/lib/ukdebug/arch/arm/crashsup.c b/lib/ukdebug/arch/arm/crashsup.c
+new file mode 100644
+index 0000000..81f8ae7
+--- /dev/null
++++ b/lib/ukdebug/arch/arm/crashsup.c
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Crash description for 32-bit Arm. There is no syndrome register like
++ * ESR_EL1 on Armv7-M; the platform puts what it knows into the error context
++ */
++#include <uk/crash.h>
++#include <uk/essentials.h>
++#include <uk/lcpu.h>
++
++#include "../../crashdump.h"
++
++extern __bool _uk_crash_explicit;
++
++void uk_crash_populate_descr(struct uk_lcpu_except_err_ctx *ctx,
++			     struct uk_crash_descr *descr)
++{
++	if (_uk_crash_explicit) {
++		descr->reason = UK_CRASH_REASON_EXPLICIT;
++		descr->uk_err = 0;
++		return;
++	}
++
++	descr->reason = UK_CRASH_REASON_UNHANDLED_TRAP;
++	descr->uk_err = uk_lcpu_except_err_ctx_get_handler_err(ctx);
++	descr->arg1 = uk_lcpu_except_err_ctx_get_fault_addr(ctx);
++	descr->arg2 = (__u64)(__uptr)uk_lcpu_except_err_ctx_get_str(ctx);
++}
+diff --git a/lib/ukdebug/arch/arm/include/uk/arch/crash.h b/lib/ukdebug/arch/arm/include/uk/arch/crash.h
+new file mode 100644
+index 0000000..89597d9
+--- /dev/null
++++ b/lib/ukdebug/arch/arm/include/uk/arch/crash.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Explicit crash trigger for 32-bit Arm (Thumb-2 permanently undefined) */
++#ifndef __UK_DEBUG_ARCH_CRASH_H__
++#define __UK_DEBUG_ARCH_CRASH_H__
++
++#include <uk/essentials.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++extern __bool _uk_crash_explicit;
++
++#define uk_crash_trigger()						\
++	do {								\
++		__asm__ __volatile__ (					\
++			"strb %[one], %[indicator]\n"			\
++			"udf #0xff\n"					\
++			: [indicator] "=m" (_uk_crash_explicit)		\
++			: [one] "r" (1)					\
++		);							\
++		__builtin_unreachable();				\
++	} while (0)
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* __UK_DEBUG_ARCH_CRASH_H__ */

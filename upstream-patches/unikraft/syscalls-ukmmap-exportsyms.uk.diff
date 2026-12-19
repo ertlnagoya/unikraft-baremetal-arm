@@ -1,0 +1,10 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/ukmmap/exportsyms.uk
++++ /tmp/uk-workspace/unikraft/lib/ukmmap/exportsyms.uk
+@@ -3,3 +3,7 @@
+ madvise
+ mremap
+ mprotect
++mlock
++munlock
++mlockall
++munlockall

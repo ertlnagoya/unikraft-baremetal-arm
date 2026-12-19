@@ -1,0 +1,10 @@
+# rpi-memcached-port/libmemcached: the source list and flags come from memcached-port/Makefile.uk as is (only Config.uk is replaced).
+# build.sh places memcached-port at /xp inside Docker and links src to it
+include /xp/Makefile.uk
+# APPRPIMEMCACHED_EPOLL (Config.uk of rpi-memcached-port): libevent's epoll backend instead of poll, for the 8-connection
+# diagnosis (ARM_NATIVE_BENCHMARK §1.6). Unikraft's poll creates an epoll file and registers every fd on each call
+# (lib/posix-poll/poll.c); with epoll, libevent registers each fd once
+ifeq ($(CONFIG_APPRPIMEMCACHED_EPOLL),y)
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/epoll.c
+APPMEMCACHED_CFLAGS-y += -DEVENT__HAVE_EPOLL=1 -DEVENT__HAVE_EPOLL_CTL=1 -DEVENT__HAVE_EPOLL_CREATE1=1
+endif

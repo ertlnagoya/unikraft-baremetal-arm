@@ -1,0 +1,27 @@
+--- a/lib/ramfs/ramfs_vnops.c
++++ b/lib/ramfs/ramfs_vnops.c
+@@ -390,6 +390,11 @@ ramfs_truncate(struct vnode *vp, off_t length)
+ 		np->rn_bufsize = new_size;
+ 		np->rn_owns_buf = true;
+ 	}
++	/* The extended part must read as zero (POSIX ftruncate()). The buffer
++	 * may be new (malloc) or hold old contents from before a shrink.
++	 */
++	if ((size_t) length > np->rn_size)
++		memset(np->rn_buf + np->rn_size, 0, length - np->rn_size);
+ 	np->rn_size = length;
+ 	vp->v_size = length;
+ 	set_times_to_now(&(np->rn_mtime), &(np->rn_ctime), NULL);
+@@ -505,6 +510,12 @@ ramfs_write(struct vnode *vp, struct uio *uio, int ioflag)
+ 			np->rn_buf = (char *) new_buf;
+ 			np->rn_bufsize = new_size;
+ 		}
++		/* A gap between the old end and the write must read as zero;
++		 * the buffer may hold old contents from before a shrink.
++		 */
++		if ((size_t) uio->uio_offset > np->rn_size)
++			memset(np->rn_buf + np->rn_size, 0,
++			       uio->uio_offset - np->rn_size);
+ 		np->rn_size = end_pos;
+ 		vp->v_size = end_pos;
+ 		np->rn_owns_buf = true;

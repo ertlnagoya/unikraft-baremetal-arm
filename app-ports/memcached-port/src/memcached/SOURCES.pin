@@ -1,0 +1,4 @@
+MEMCACHED_VERSION=1.6.30
+fetched_at=2026-05-10T02:05:01Z
+tarball.sha256=0e9cdec963612fd6383a51faadedce1d25e701d514342475e48f4469dbaebf92
+source: github.com/memcached/memcached/archive/refs/tags/1.6.30.tar.gz

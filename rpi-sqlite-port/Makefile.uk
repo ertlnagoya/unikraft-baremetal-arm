@@ -1,0 +1,63 @@
+################################################################################
+# rpi-sqlite-port — SQLite + speedtest1 on Raspberry Pi 5 bare metal (P2)
+#
+# The sources and SQLite definitions are the same as app-ports/sqlite-port. The difference is that
+# after main it prints the result line and, on real hardware, reboots via PSCI to return to Linux (main_wrap.c)
+################################################################################
+
+$(eval $(call addlib_s,apprpisqlite,$(CONFIG_APPRPISQLITE)))
+
+APPRPISQLITE_SRCS-y += $(APPRPISQLITE_BASE)/src/sqlite3.c
+APPRPISQLITE_SRCS-y += $(APPRPISQLITE_BASE)/src/speedtest1.c
+APPRPISQLITE_SRCS-y += $(APPRPISQLITE_BASE)/main_wrap.c
+# Console output also to UART0 on GPIO 14/15 (shared with rpi-net-port)
+APPRPISQLITE_SRCS-$(CONFIG_APPRPISQLITE_UART0) += $(APPRPISQLITE_BASE)/../rpi-net-port/rpiuart0.c
+APPRPISQLITE_INCLUDES-y += -I$(APPRPISQLITE_BASE)/src
+# ukresult.h and cpuhz.h (leave the bare-metal result in RAM) are shared with rpi-baremetal-port
+APPRPISQLITE_CINCLUDES-y += -I$(APPRPISQLITE_BASE)/../rpi-baremetal-port/include
+# tick.h reads the DT through the boot info
+ifneq ($(CONFIG_APPRPISQLITE_TICK_HZ),0)
+APPRPISQLITE_CINCLUDES-$(CONFIG_KVM_VMM_RPI) += -I$(UK_PLAT_COMMON_BASE)/include
+endif
+
+# ukboot halts when main returns (on the Pi 5, PSCI SYSTEM_OFF powers it off and it does not come back on its own).
+# Wrap main so that it can reboot when finished. The KVM image is linked by
+# plat/kvm/Linker.uk using KVM_LDFLAGS-y (UK_LDFLAGS-y does not reach it)
+KVM_LDFLAGS-y += -Wl,--wrap=main
+
+# Experiment: align every function to 64 bytes (CONFIG_APPRPISQLITE_ALIGN64). COMPFLAGS applies to all libraries
+COMPFLAGS-$(CONFIG_APPRPISQLITE_ALIGN64) += -falign-functions=64
+# Experiment: align the functions of SQLite and speedtest1 to 4 KiB (CONFIG_APPRPISQLITE_ALIGN4K), so that the low 12 bits of their
+# addresses are the same in separate builds. Only this library: for all libraries, musl's conditional branches go out of range
+APPRPISQLITE_CFLAGS-$(CONFIG_APPRPISQLITE_ALIGN4K) += -falign-functions=4096
+# Experiment: place SQLite, speedtest1, musl and the allocator from a 2 MiB boundary (CONFIG_APPRPISQLITE_ALIGNLIBS),
+# so that all their functions have the same low 21 address bits in the bare-metal and KVM builds (alignlibs.ld)
+EXTRA_LD_SCRIPT-$(CONFIG_APPRPISQLITE_ALIGNLIBS) += $(APPRPISQLITE_BASE)/alignlibs.ld
+
+# The following definitions are the same in every build that is compared
+APPRPISQLITE_CFLAGS-y += -D_GNU_SOURCE
+APPRPISQLITE_CFLAGS-y += -DHAVE_USLEEP=1
+APPRPISQLITE_CFLAGS-y += -DSQLITE_OS_UNIX=1
+APPRPISQLITE_CFLAGS-y += -DSQLITE_OMIT_LOAD_EXTENSION
+APPRPISQLITE_CFLAGS-y += -DSQLITE_TEMP_STORE=3
+APPRPISQLITE_CFLAGS-y += -DSQLITE_DEFAULT_MEMSTATUS=0
+APPRPISQLITE_CFLAGS-y += -DSQLITE_OMIT_DEPRECATED
+APPRPISQLITE_CFLAGS-y += -DSQLITE_OMIT_AUTOINIT
+APPRPISQLITE_CFLAGS-y += -DSQLITE_DEFAULT_MMAP_SIZE=0
+APPRPISQLITE_CFLAGS-y += -DSQLITE_DEFAULT_LOCKING_MODE=1
+APPRPISQLITE_CFLAGS-y += -DSQLITE_DISABLE_LFS
+APPRPISQLITE_CFLAGS-y += -DSQLITE_OMIT_PROGRESS_CALLBACK
+APPRPISQLITE_CFLAGS-y += -DSQLITE_DQS=0
+APPRPISQLITE_CFLAGS-y += -DSQLITE_THREADSAFE=0
+APPRPISQLITE_CFLAGS-$(CONFIG_APPRPISQLITE_MEMSYS5) += -DSQLITE_ENABLE_MEMSYS5
+
+APPRPISQLITE_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPRPISQLITE_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPRPISQLITE_CFLAGS-y += -Wno-format -Wno-implicit-function-declaration
+APPRPISQLITE_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+# TLSF's own statistics (APPRPISQLITE_TLSFSTATS). Enables TLSF_STATISTIC without modifying lib-tlsf
+LIBTLSF_CFLAGS-$(CONFIG_APPRPISQLITE_TLSFSTATS) += -DTLSF_STATISTIC=1
+
+# Spread the default heap over the Pi 5 DRAM regions (ARM_NATIVE_BENCHMARK §4.10)
+APPRPISQLITE_SRCS-$(CONFIG_RPI_HEAPSPREAD) += $(APPRPISQLITE_BASE)/../rpi-baremetal-port/heapspread.c
+APPRPISQLITE_CINCLUDES-$(CONFIG_RPI_HEAPSPREAD) += -I$(APPRPISQLITE_BASE)/../rpi-baremetal-port/include

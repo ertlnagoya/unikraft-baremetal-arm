@@ -1,0 +1,75 @@
+diff --git a/lib/posix-process/arch/arm64/signal.S b/lib/posix-process/arch/arm64/signal.S
+index d75f381..76cb252 100644
+--- a/lib/posix-process/arch/arm64/signal.S
++++ b/lib/posix-process/arch/arm64/signal.S
+@@ -34,7 +34,9 @@ ENTRY(pprocess_signal_jmp_handler)
+ 	 * Save uk sysctx                                                    *
+ 	 *───────────────────────────────────────────────────────────────────*/
+ 	sub sp, sp, #UK_LCPU_SYSCTX_SIZE  /* reserve space for ukarch sysctx */
+-	and sp, sp, #~0xf                         /* mare sure we're aligned */
++	mov x16, sp
++	and x16, x16, #~0xf
++	mov sp, x16                  /* aligned sp (Unikraft port WA) */
+ 	mov x0, sp                                /* prepare args */
+ 	bl	UK_LCPU_SYSCTX_STORE_FNSYM	/* save uk sysctx */
+ 
+@@ -52,7 +54,8 @@ ENTRY(pprocess_signal_jmp_handler)
+ 	mov	x21, sp
+ 
+ 	/* Align auxsp */
+-	and	x11, sp, #~(UKARCH_AUXSP_ALIGN - 1)
++	mov	x11, sp
++	and	x11, x11, #~(UKARCH_AUXSP_ALIGN - 1) /* (Unikraft port WA) */
+ 	str	x11, [x10]
+ 
+ 	/*───────────────────────────────────────────────────────────────────*
+diff --git a/lib/posix-process/shutdown.c b/lib/posix-process/shutdown.c
+index 0f4c711..0a8cf5d 100644
+--- a/lib/posix-process/shutdown.c
++++ b/lib/posix-process/shutdown.c
+@@ -7,11 +7,20 @@
+ #include <errno.h>
+ #include <signal.h>
+ 
++/* uk/config.h has to precede the first use of a CONFIG_ macro in this file.
++ * Upstream includes it below the guard that follows, so
++ * CONFIG_LIBPOSIX_PROCESS_SIGNAL is still undefined there and
++ * signal/signal.h is never included -- while the identical guard further
++ * down, which does sit after the include, evaluates true and compiles a call
++ * to pprocess_signal_send(). The build then fails with an implicit
++ * declaration of that function whenever CONFIG_LIBPOSIX_PROCESS_SIGNAL=y.
++ */
++#include <uk/config.h>
++
+ #if CONFIG_LIBPOSIX_PROCESS_SIGNAL
+ #include "signal/signal.h"
+ #endif /* CONFIG_LIBPOSIX_PROCESS_SIGNAL */
+ 
+-#include <uk/config.h>
+ #include <uk/init.h>
+ #include <uk/process.h>
+ 
+diff --git a/lib/syscall_shim/arch/arm64/syscall_handler.c b/lib/syscall_shim/arch/arm64/syscall_handler.c
+index 1cf9888..0418588 100644
+--- a/lib/syscall_shim/arch/arm64/syscall_handler.c
++++ b/lib/syscall_shim/arch/arm64/syscall_handler.c
+@@ -8,6 +8,7 @@
+ #include <uk/event.h>
+ #include <uk/lcpu.h>
+ #include <uk/plat/syscall.h>
++#include <uk/arch/ctx.h>      /* WA: Unikraft headers missing for cyclictest port */
+ 
+ static int arm64_syscall_adapter(void *data)
+ {
+diff --git a/lib/ukpod/anon.c b/lib/ukpod/anon.c
+index 6ec1527..8e4283a 100644
+--- a/lib/ukpod/anon.c
++++ b/lib/ukpod/anon.c
+@@ -7,6 +7,7 @@
+ /* Page I/O ops for anonymous memory */
+ 
+ #include <uk/pod/anon.h>
++#include <uk/assert.h>
+ 
+ /**
+  * Page-in function for anonymous memory; fills pages with zeros.

@@ -1,0 +1,35 @@
+--- a/Config.uk
++++ b/Config.uk
+@@ -31,6 +31,16 @@
+ 
+ if LIBMUSL
+ 
++config LIBMUSL_AARCH64_ASM_STRING
++	bool "Use musl's aarch64 assembly memcpy and memset"
++	default n
++	depends on ARCH_ARM_64 && FPSIMD
++	help
++	  Build memcpy and memset from musl's src/string/aarch64/*.S (the Arm
++	  optimized routines) instead of the generic C versions. memcpy uses
++	  general-purpose registers only; memset uses SIMD (q registers) and
++	  DC ZVA, hence the FPSIMD dependency. memmove stays in C.
++
+ config LIBMUSL_AIO
+   bool "libaio"
+   default y
+--- a/Makefile.uk.musl.string
++++ b/Makefile.uk.musl.string
+@@ -95,8 +95,13 @@
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memset.c|arm
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmove.c
++ifeq ($(CONFIG_LIBMUSL_AARCH64_ASM_STRING),y)
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/aarch64/memcpy.S|aarch64
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/aarch64/memset.S|aarch64
++else
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memcpy.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memset.c
++endif
+ else ifeq (x86_32,$(CONFIG_UK_ARCH))
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/i386/memcpy.s|i386
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/i386/memmove.s|i386

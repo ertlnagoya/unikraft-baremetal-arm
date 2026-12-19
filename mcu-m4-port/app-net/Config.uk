@@ -1,0 +1,22 @@
+### Invisible option for dependencies
+config APPRPINET_DEPENDENCIES
+	bool
+	default y
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+
+config APPRPINET
+	bool "rpi-net-port server (Cortex-M4)"
+	default y
+	depends on ARCH_ARM_32
+	help
+	  The server of rpi-net-port (HTTP on 8080, sink on 5001, source on
+	  5002) built from ../rpi-net-port/main.c without changes. The options
+	  below have the names main.c tests; the Raspberry Pi ones (RESULT,
+	  REBOOT, RPIWDT, RP1GEM) do not exist here and stay undefined.
+
+config APPRPINET_RUN_SECONDS
+	int "Run for this many seconds, then return from main (0: forever)"
+	default 0
+	depends on APPRPINET

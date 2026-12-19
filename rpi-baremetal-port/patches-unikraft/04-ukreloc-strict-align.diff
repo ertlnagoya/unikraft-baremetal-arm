@@ -1,0 +1,14 @@
+diff --git a/lib/ukreloc/Makefile.uk b/lib/ukreloc/Makefile.uk
+index feb76a0..b115cad 100644
+--- a/lib/ukreloc/Makefile.uk
++++ b/lib/ukreloc/Makefile.uk
+@@ -19,3 +19,9 @@ LIBUKRELOC_CXXFLAGS-y += -DUK_USE_SECTION_SEGMENTS
+ 
+ LIBUKRELOC_SRCS-$(CONFIG_LIBUKRELOC) += $(LIBUKRELOC_BASE)/reloc.lds.S
+ LIBUKRELOC_SRCS-$(CONFIG_LIBUKRELOC) += $(LIBUKRELOC_BASE)/reloc.c
++
++# On arm64 the relocator runs before the MMU is enabled (entry64.S), when all
++# data accesses are Device accesses and must be aligned. The relocation table
++# is packed (4-byte header, 24-byte entries) and gcc would otherwise read its
++# 64-bit fields with single, unaligned loads, which take an alignment fault.
++LIBUKRELOC_CFLAGS-$(CONFIG_ARCH_ARM_64) += -mstrict-align

@@ -1,0 +1,57 @@
+# P2: for QEMU virt (to check EL2 entry and for functional checks) + quiet variant (boot log at ERR and above, stdout discarded; keeps waiting on UART output out of the measurement) + allocator switched to TLSF (lib-tlsf; TLSF handles malloc) + musl memcpy/memset replaced with the aarch64 assembly versions + Speculative Store Bypass mitigation disabled (SSBS = 1) + EL1 registers recorded + memcmp/memmove replaced with word-at-a-time versions + SQLite, musl and the allocator placed from a 2 MiB boundary (APPRPISQLITE_ALIGNLIBS; same low 21 address bits in the bare-metal and KVM builds)
+CONFIG_ARCH_ARM_64=y
+# Common to Pi 4 (A72) and Pi 5 (A76). -O2 + frame pointers, same as the KVM and native versions compared against
+CONFIG_MCPU_ARM64_CORTEX_A72=y
+CONFIG_OPTIMIZE_PERF=y
+CONFIG_OPTIMIZE_NOOMITFP=y
+CONFIG_PLAT_KVM=y
+CONFIG_KVM_VMM_QEMU=y
+CONFIG_KVM_BOOT_PROTO_LXBOOT=y
+CONFIG_OPTIMIZE_PIE=y
+CONFIG_LIBUKCONSOLE=y
+CONFIG_LIBPL011=y
+CONFIG_LIBPL011_EARLY_CONSOLE=y
+CONFIG_LIBUKINTCTLR_GICV2=y
+CONFIG_LIBUKLIBPARAM=y
+# A76 workaround (see upstream-patches/README.md, pagetable64.S.diff)
+# CONFIG_LIBUKRANDOM_LCPU is not set
+# The following is the same as the KVM configuration of the earlier sqlite port
+CONFIG_LIBMUSL=y
+CONFIG_LIBPOSIX_PROCESS=y
+CONFIG_LIBPOSIX_PROCESS_SIGNAL=y
+CONFIG_LIBPOSIX_TIME=y
+CONFIG_LIBUKMMAP=y
+CONFIG_LIBUKFS=y
+CONFIG_LIBVFSCORE=y
+CONFIG_LIBVFSCORE_AUTOMOUNT_CI=y
+CONFIG_LIBVFSCORE_AUTOMOUNT_CI_RAMFS=y
+CONFIG_LIBUKFS_RAMFS=y
+CONFIG_LIBUKFILE_PSEUDO=y
+CONFIG_LIBRAMFS=y
+CONFIG_LIBUKBOOT=y
+CONFIG_LIBUKDEBUG=y
+CONFIG_LIBUKDEBUG_PRINTK=y
+CONFIG_LIBUKALLOC=y
+CONFIG_LIBSYSCALL_SHIM=y
+CONFIG_LIBSYSCALL_SHIM_HANDLER=y
+CONFIG_LIBUKPRINT=y
+CONFIG_LIBUKPRINT_PRINTK=y
+CONFIG_LIBUKPRINT_KLVL_ERR=y
+CONFIG_LIBPOSIX_TTY=y
+CONFIG_LIBPOSIX_TTY_STDIO=y
+CONFIG_LIBPOSIX_TTY_STDIN_NULL=y
+CONFIG_LIBPOSIX_TTY_STDOUT_NULL=y
+CONFIG_APPRPISQLITE=y
+# CONFIG_APPRPISQLITE_REBOOT is not set
+# Run main in a separate thread. Without it, after returning from main or after exit(), posix-process's exit handling
+# waits for its own (pid 1) termination and hangs (reported upstream)
+CONFIG_LIBUKBOOT_MAINTHREAD=y
+CONFIG_LIBTLSF=y
+CONFIG_LIBUKALLOC_IFMALLOC=y
+CONFIG_LIBUKBOOT_INITTLSF=y
+CONFIG_TLSF_LOG2_SLI=5
+CONFIG_LIBMUSL_AARCH64_ASM_STRING=y
+CONFIG_APPRPISQLITE_SSBS=y
+CONFIG_APPRPISQLITE_SYSREGS=y
+CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE=y
+CONFIG_APPRPISQLITE_ALIGNLIBS=y

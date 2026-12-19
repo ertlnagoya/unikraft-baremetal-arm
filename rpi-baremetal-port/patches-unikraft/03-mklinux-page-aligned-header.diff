@@ -1,0 +1,53 @@
+diff --git a/support/scripts/mklinux.py b/support/scripts/mklinux.py
+index addea01..57942cf 100755
+--- a/support/scripts/mklinux.py
++++ b/support/scripts/mklinux.py
+@@ -20,6 +20,12 @@ LINUX_ARM64_HDR = {
+     "RES5": (0x0000000000000040, 0x04),  # Offset  60
+ }
+ LINUX_ARM64_HDR_SIZE = 64
++# The header is padded to a full page. The boot protocol requires text_offset
++# to be a multiple of 4KiB, and the code after the header must keep its
++# link-time offset within a page, as it is addressed PC-relatively (ADRP).
++# With a 64-byte header, text_offset would end in 0xfc0 and a loader that
++# places the image at a page-aligned address would misplace all data.
++LINUX_ARM64_HDR_PAD = 4096
+ 
+ 
+ # surely there's a pythonic way for that
+@@ -74,7 +80,7 @@ def main():
+     # where offs is encoded as "imm26" times 4, relatively
+     # to the branch instruction
+     #
+-    pc = img_base - LINUX_ARM64_HDR_SIZE + 4
++    pc = img_base - LINUX_ARM64_HDR_PAD + 4
+     offs = entry - pc
+ 
+     # offset must be <= +128M. We don't accept negative offsets
+@@ -88,7 +94,8 @@ def main():
+     # This includes the header, so we subtract the header size
+     LINUX_ARM64_HDR["LOAD_OFFS"][0] = (
+         img_base - ram_base
+-    ) - LINUX_ARM64_HDR_SIZE
++    ) - LINUX_ARM64_HDR_PAD
++    assert LINUX_ARM64_HDR["LOAD_OFFS"][0] % 4096 == 0
+ 
+     # kernel_flags
+     #
+@@ -98,7 +105,7 @@ def main():
+     # image_size
+     #
+     # We arbitrarily set this to header size + image size aligned up to 2MiB
+-    total_size = os.path.getsize(opt.bin) + LINUX_ARM64_HDR_SIZE
++    total_size = os.path.getsize(opt.bin) + LINUX_ARM64_HDR_PAD
+     LINUX_ARM64_HDR["IMAGE_SIZE"][0] = align_up(total_size, 2**21)
+ 
+     # Create final image
+@@ -111,6 +118,7 @@ def main():
+                     LINUX_ARM64_HDR[field][1], "little"
+                 )
+             )
++        f.write(bytes(LINUX_ARM64_HDR_PAD - LINUX_ARM64_HDR_SIZE))
+         f.write(img)
+ 
+ 

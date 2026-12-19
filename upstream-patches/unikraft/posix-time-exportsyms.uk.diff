@@ -1,0 +1,22 @@
+# posix-time: implement clock_settime, clock_adjtime and adjtimex (disciplined realtime clock)
+#
+diff --git a/lib/posix-time/exportsyms.uk b/lib/posix-time/exportsyms.uk
+index 347b207d..46c210ce 100644
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-time/exportsyms.uk
++++ /tmp/uk-workspace/unikraft/lib/posix-time/exportsyms.uk
+@@ -6,6 +6,10 @@ uk_sys_settimeofday
+ uk_sys_clock_getres
+ uk_sys_clock_gettime
+ uk_sys_clock_settime
++uk_sys_clock_adjtime
++uk_time_realtime_ns
++clock_adjtime
++adjtimex
+ uk_sys_clock_nanosleep
+ clock_getres
+ clock_gettime
+@@ -25,3 +29,4 @@ timer_settime
+ timer_gettime
+ time
+ timer_getoverrun
++getitimer

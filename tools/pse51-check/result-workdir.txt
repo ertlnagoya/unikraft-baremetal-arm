@@ -1,0 +1,207 @@
+group|function|musl file|built by lib-musl|syscalls used|syscalls not in Unikraft
+JUMP|setjmp|-|no||
+JUMP|longjmp|-|no||
+DEVICE_IO|FD_ZERO|-|no||
+DEVICE_IO|clearerr|src/stdio/clearerr.c|yes||
+DEVICE_IO|close|src/unistd/close.c|yes|close |
+DEVICE_IO|fclose|src/stdio/fclose.c|yes||
+DEVICE_IO|fdopen|src/stdio/__fdopen.c|yes|fcntl ioctl |
+DEVICE_IO|feof|src/stdio/feof.c|yes||
+DEVICE_IO|ferror|src/stdio/ferror.c|yes||
+DEVICE_IO|fflush|src/stdio/fflush.c|yes||
+DEVICE_IO|fgetc|src/stdio/fgetc.c|yes||
+DEVICE_IO|fgets|src/stdio/fgets.c|yes||
+DEVICE_IO|fileno|src/stdio/fileno.c|yes||
+DEVICE_IO|fopen|src/stdio/fopen.c|yes|close fcntl |
+DEVICE_IO|fprintf|src/stdio/fprintf.c|yes||
+DEVICE_IO|fputc|src/stdio/fputc.c|yes||
+DEVICE_IO|fputs|src/stdio/fputs.c|yes||
+DEVICE_IO|fread|src/stdio/fread.c|yes||
+DEVICE_IO|freopen|src/stdio/freopen.c|yes|fcntl |
+DEVICE_IO|fscanf|src/stdio/fscanf.c|yes||
+DEVICE_IO|fwrite|src/stdio/fwrite.c|yes||
+DEVICE_IO|getc|src/stdio/getc.c|yes||
+DEVICE_IO|getchar|src/stdio/getchar.c|yes||
+DEVICE_IO|gets|src/stdio/gets.c|yes||
+DEVICE_IO|open|src/fcntl/open.c|yes|fcntl |
+DEVICE_IO|perror|src/stdio/perror.c|yes||
+DEVICE_IO|poll|src/select/poll.c|yes|poll ppoll |
+DEVICE_IO|printf|src/stdio/printf.c|yes||
+DEVICE_IO|pread|src/unistd/pread.c|yes|pread | pread
+DEVICE_IO|pselect|src/select/pselect.c|yes|pselect6 pselect6_time64 | pselect6_time64
+DEVICE_IO|putc|src/stdio/putc.c|yes||
+DEVICE_IO|putchar|src/stdio/putchar.c|yes||
+DEVICE_IO|puts|src/stdio/puts.c|yes||
+DEVICE_IO|pwrite|src/unistd/pwrite.c|yes|pwrite | pwrite
+DEVICE_IO|read|src/unistd/read.c|yes|read |
+DEVICE_IO|scanf|src/stdio/scanf.c|yes||
+DEVICE_IO|select|src/select/select.c|yes|pselect6 pselect6_time64 select | pselect6_time64
+DEVICE_IO|setbuf|src/stdio/setbuf.c|yes||
+DEVICE_IO|setvbuf|src/stdio/setvbuf.c|yes||
+DEVICE_IO|ungetc|src/stdio/ungetc.c|yes||
+DEVICE_IO|vfprintf|src/stdio/vfprintf.c|yes||
+DEVICE_IO|vfscanf|src/stdio/vfscanf.c|yes||
+DEVICE_IO|vprintf|src/stdio/vprintf.c|yes||
+DEVICE_IO|vscanf|src/stdio/vscanf.c|yes||
+DEVICE_IO|write|src/unistd/write.c|yes|write |
+FILE_LOCKING|flockfile|src/stdio/flockfile.c|yes||
+FILE_LOCKING|ftrylockfile|src/stdio/ftrylockfile.c|yes||
+FILE_LOCKING|funlockfile|src/stdio/funlockfile.c|yes||
+FILE_LOCKING|getc_unlocked|src/stdio/getc_unlocked.c|yes||
+FILE_LOCKING|getchar_unlocked|src/stdio/getchar_unlocked.c|yes||
+FILE_LOCKING|putc_unlocked|src/stdio/putc_unlocked.c|yes||
+FILE_LOCKING|putchar_unlocked|src/stdio/putchar_unlocked.c|yes||
+SIGNALS|abort|src/exit/abort.c|no|rt_sigaction rt_sigprocmask tkill |
+SIGNALS|alarm|src/unistd/alarm.c|yes||
+SIGNALS|kill|src/signal/kill.c|yes|kill |
+SIGNALS|pause|src/unistd/pause.c|yes|pause ppoll |
+SIGNALS|raise|src/signal/raise.c|yes|tkill |
+SIGNALS|sigaction|src/signal/sigaction.c|yes|rt_sigaction rt_sigprocmask |
+SIGNALS|sigaddset|src/thread/pthread_cancel.c|yes|close tkill |
+SIGNALS|sigdelset|src/signal/sigdelset.c|yes||
+SIGNALS|sigemptyset|src/signal/sigemptyset.c|yes||
+SIGNALS|sigfillset|src/signal/sigfillset.c|yes||
+SIGNALS|sigismember|src/signal/sigismember.c|yes||
+SIGNALS|signal|src/signal/signal.c|yes||
+SIGNALS|sigpending|src/signal/sigpending.c|yes|rt_sigpending |
+SIGNALS|sigprocmask|src/signal/sigprocmask.c|yes||
+SIGNALS|sigsuspend|src/signal/sigsuspend.c|yes|rt_sigsuspend |
+SIGNALS|sigwait|src/signal/sigwait.c|yes||
+SIGNALS|strsignal|src/string/strsignal.c|yes||
+SINGLE_PROCESS|confstr|src/conf/confstr.c|yes||
+SINGLE_PROCESS|getenv|src/env/getenv.c|no||
+SINGLE_PROCESS|setenv|src/env/setenv.c|no||
+SINGLE_PROCESS|sysconf|src/conf/sysconf.c|yes|sched_getaffinity |
+SINGLE_PROCESS|uname|src/misc/uname.c|yes|uname |
+SINGLE_PROCESS|unsetenv|src/env/unsetenv.c|no||
+THREADS_BASE|pthread_atfork|src/thread/pthread_atfork.c|yes||
+THREADS_BASE|pthread_attr_destroy|src/thread/pthread_attr_destroy.c|yes||
+THREADS_BASE|pthread_attr_getdetachstate|src/thread/pthread_attr_get.c|yes||
+THREADS_BASE|pthread_attr_getschedparam|src/thread/pthread_attr_get.c|yes||
+THREADS_BASE|pthread_attr_init|src/thread/pthread_attr_init.c|yes||
+THREADS_BASE|pthread_attr_setdetachstate|src/thread/pthread_attr_setdetachstate.c|yes||
+THREADS_BASE|pthread_attr_setschedparam|src/thread/pthread_attr_setschedparam.c|yes||
+THREADS_BASE|pthread_barrier_destroy|src/thread/pthread_barrier_destroy.c|yes||
+THREADS_BASE|pthread_barrier_init|src/thread/pthread_barrier_init.c|yes||
+THREADS_BASE|pthread_barrier_wait|src/thread/pthread_barrier_wait.c|yes|futex |
+THREADS_BASE|pthread_barrierattr_destroy|src/thread/pthread_barrierattr_destroy.c|yes||
+THREADS_BASE|pthread_barrierattr_getpshared|src/thread/pthread_attr_get.c|yes||
+THREADS_BASE|pthread_barrierattr_init|src/thread/pthread_barrierattr_init.c|yes||
+THREADS_BASE|pthread_barrierattr_setpshared|src/thread/pthread_barrierattr_setpshared.c|yes||
+THREADS_BASE|pthread_cancel|src/thread/pthread_cancel.c|yes|close tkill |
+THREADS_BASE|pthread_cond_broadcast|src/thread/pthread_cond_broadcast.c|yes||
+THREADS_BASE|pthread_cond_destroy|src/thread/pthread_cond_destroy.c|yes||
+THREADS_BASE|pthread_cond_init|src/thread/pthread_cond_init.c|yes||
+THREADS_BASE|pthread_cond_signal|src/thread/pthread_cond_signal.c|yes||
+THREADS_BASE|pthread_cond_timedwait|src/thread/pthread_cond_timedwait.c|yes|futex |
+THREADS_BASE|pthread_cond_wait|src/thread/pthread_cond_wait.c|yes||
+THREADS_BASE|pthread_condattr_destroy|src/thread/pthread_condattr_destroy.c|yes||
+THREADS_BASE|pthread_condattr_init|src/thread/pthread_condattr_init.c|yes||
+THREADS_BASE|pthread_create|src/thread/pthread_create.c|yes|exit rt_sigprocmask sched_setscheduler set_robust_list set_tid_address | sched_setscheduler set_robust_list
+THREADS_BASE|pthread_detach|src/thread/pthread_detach.c|yes||
+THREADS_BASE|pthread_equal|src/thread/pthread_equal.c|yes||
+THREADS_BASE|pthread_exit|src/thread/pthread_create.c|yes|exit rt_sigprocmask sched_setscheduler set_robust_list set_tid_address | sched_setscheduler set_robust_list
+THREADS_BASE|pthread_getspecific|src/thread/pthread_getspecific.c|yes||
+THREADS_BASE|pthread_join|src/thread/pthread_join.c|yes||
+THREADS_BASE|pthread_key_create|src/thread/pthread_key_create.c|yes||
+THREADS_BASE|pthread_key_delete|src/thread/pthread_key_create.c|yes||
+THREADS_BASE|pthread_kill|src/thread/pthread_kill.c|yes|tkill |
+THREADS_BASE|pthread_mutex_destroy|src/thread/pthread_mutex_destroy.c|yes||
+THREADS_BASE|pthread_mutex_init|src/thread/pthread_mutex_init.c|yes||
+THREADS_BASE|pthread_mutex_lock|src/thread/pthread_mutex_lock.c|yes||
+THREADS_BASE|pthread_mutex_trylock|src/thread/pthread_mutex_trylock.c|yes|futex set_robust_list | set_robust_list
+THREADS_BASE|pthread_mutex_unlock|src/thread/pthread_mutex_unlock.c|yes|futex |
+THREADS_BASE|pthread_mutexattr_destroy|src/thread/pthread_mutexattr_destroy.c|yes||
+THREADS_BASE|pthread_mutexattr_init|src/thread/pthread_mutexattr_init.c|yes||
+THREADS_BASE|pthread_once|src/thread/pthread_once.c|yes||
+THREADS_BASE|pthread_self|src/thread/pthread_self.c|yes||
+THREADS_BASE|pthread_setcancelstate|src/thread/pthread_setcancelstate.c|yes||
+THREADS_BASE|pthread_setcanceltype|src/thread/pthread_setcanceltype.c|yes||
+THREADS_BASE|pthread_setspecific|src/thread/pthread_setspecific.c|yes||
+THREADS_BASE|pthread_sigmask|src/thread/pthread_sigmask.c|yes|rt_sigprocmask |
+THREADS_BASE|pthread_testcancel|src/thread/pthread_testcancel.c|yes||
+THREADS_BASE|sched_yield|src/sched/sched_yield.c|yes|sched_yield |
+THREADS_EXT|pthread_attr_getguardsize|src/thread/pthread_attr_get.c|yes||
+THREADS_EXT|pthread_attr_setguardsize|src/thread/pthread_attr_setguardsize.c|yes||
+THREADS_EXT|pthread_mutexattr_gettype|src/thread/pthread_attr_get.c|yes||
+THREADS_EXT|pthread_mutexattr_settype|src/thread/pthread_mutexattr_settype.c|yes||
+XSI_THREADS_EXT|pthread_attr_getstack|src/thread/pthread_attr_get.c|yes||
+XSI_THREADS_EXT|pthread_attr_setstack|src/thread/pthread_attr_setstack.c|yes||
+XSI_THREADS_EXT|pthread_getconcurrency|src/thread/pthread_getconcurrency.c|yes||
+XSI_THREADS_EXT|pthread_setconcurrency|src/thread/pthread_setconcurrency.c|yes||
+TIMERS|clock_getres|src/time/clock_getres.c|yes|clock_getres clock_getres_time64 | clock_getres_time64
+TIMERS|clock_gettime|src/time/clock_gettime.c|yes|clock_gettime clock_gettime64 gettimeofday | clock_gettime64
+TIMERS|clock_settime|src/time/clock_settime.c|yes|clock_settime clock_settime64 | clock_settime64
+TIMERS|nanosleep|src/time/nanosleep.c|yes||
+TIMERS|timer_create|src/time/timer_create.c|yes|rt_sigprocmask timer_create timer_delete |
+TIMERS|timer_delete|src/time/timer_delete.c|yes|timer_delete tkill |
+TIMERS|timer_gettime|src/time/timer_gettime.c|yes|timer_gettime timer_gettime64 | timer_gettime64
+TIMERS|timer_getoverrun|src/time/timer_getoverrun.c|yes|timer_getoverrun |
+TIMERS|timer_settime|src/time/timer_settime.c|yes|timer_settime timer_settime64 | timer_settime64
+SEMAPHORES|sem_close|src/thread/sem_open.c|yes||
+SEMAPHORES|sem_destroy|src/thread/sem_destroy.c|yes||
+SEMAPHORES|sem_getvalue|src/thread/sem_getvalue.c|yes||
+SEMAPHORES|sem_init|src/thread/sem_init.c|yes||
+SEMAPHORES|sem_open|src/thread/sem_open.c|yes||
+SEMAPHORES|sem_post|src/thread/sem_post.c|yes||
+SEMAPHORES|sem_trywait|src/thread/sem_trywait.c|yes||
+SEMAPHORES|sem_unlink|src/thread/sem_unlink.c|yes||
+SEMAPHORES|sem_wait|src/thread/sem_wait.c|yes||
+CLOCK_SELECTION|pthread_condattr_getclock|src/thread/pthread_attr_get.c|yes||
+CLOCK_SELECTION|pthread_condattr_setclock|src/thread/pthread_condattr_setclock.c|yes||
+CLOCK_SELECTION|clock_nanosleep|src/time/clock_nanosleep.c|yes|clock_nanosleep clock_nanosleep_time64 nanosleep | clock_nanosleep_time64
+REALTIME_SIGNALS|sigqueue|src/signal/sigqueue.c|yes|rt_sigqueueinfo |
+REALTIME_SIGNALS|sigtimedwait|src/signal/sigtimedwait.c|yes|rt_sigtimedwait rt_sigtimedwait_time64 | rt_sigtimedwait_time64
+REALTIME_SIGNALS|sigwaitinfo|src/signal/sigwaitinfo.c|yes||
+TIMEOUTS|mq_timedreceive|src/mq/mq_timedreceive.c|yes|mq_timedreceive mq_timedreceive_time64 | mq_timedreceive mq_timedreceive_time64
+TIMEOUTS|mq_timedsend|src/mq/mq_timedsend.c|yes|mq_timedsend mq_timedsend_time64 | mq_timedsend mq_timedsend_time64
+TIMEOUTS|pthread_mutex_timedlock|src/thread/pthread_mutex_timedlock.c|yes|futex futex_time64 | futex_time64
+TIMEOUTS|pthread_rwlock_timedrdlock|src/thread/pthread_rwlock_timedrdlock.c|yes||
+TIMEOUTS|pthread_rwlock_timedwrlock|src/thread/pthread_rwlock_timedwrlock.c|yes||
+TIMEOUTS|sem_timedwait|src/thread/sem_timedwait.c|yes||
+MESSAGE_PASSING|mq_close|src/mq/mq_close.c|yes|close |
+MESSAGE_PASSING|mq_getattr|src/mq/mq_getattr.c|yes||
+MESSAGE_PASSING|mq_notify|src/mq/mq_notify.c|yes|close mq_notify | mq_notify
+MESSAGE_PASSING|mq_open|src/mq/mq_open.c|yes|mq_open | mq_open
+MESSAGE_PASSING|mq_receive|src/mq/mq_receive.c|yes||
+MESSAGE_PASSING|mq_send|src/mq/mq_send.c|yes||
+MESSAGE_PASSING|mq_setattr|src/mq/mq_setattr.c|yes|mq_getsetattr | mq_getsetattr
+MESSAGE_PASSING|mq_unlink|src/mq/mq_unlink.c|yes|mq_unlink | mq_unlink
+FSYNC|fsync|src/unistd/fsync.c|yes|fsync |
+MEMLOCK|mlockall|src/mman/mlockall.c|yes|mlockall |
+MEMLOCK|munlockall|src/mman/munlockall.c|yes|munlockall |
+MEMLOCK_RANGE|mlock|src/mman/mlock.c|yes|mlock mlock2 | mlock2
+MEMLOCK_RANGE|munlock|src/mman/munlock.c|yes|munlock |
+SHM|mmap|src/mman/mmap.c|yes|mmap mmap2 | mmap2
+SHM|munmap|src/mman/munmap.c|yes|munmap |
+SHM|shm_open|src/mman/shm_open.c|yes||
+SHM|shm_unlink|src/mman/shm_open.c|yes||
+SYNC_IO|fdatasync|src/unistd/fdatasync.c|yes|fdatasync |
+SYNC_IO|msync|src/mman/msync.c|yes|msync |
+STACKADDR|pthread_attr_getstackaddr|-|no||
+STACKADDR|pthread_attr_setstackaddr|-|no||
+STACKSIZE|pthread_attr_getstacksize|src/thread/pthread_attr_get.c|yes||
+STACKSIZE|pthread_attr_setstacksize|src/thread/pthread_attr_setstacksize.c|yes||
+THREAD_CPUTIME|pthread_getcpuclockid|src/thread/pthread_getcpuclockid.c|yes||
+PRIO_INHERIT|pthread_mutexattr_getprotocol|src/thread/pthread_attr_get.c|yes||
+PRIO_INHERIT|pthread_mutexattr_setprotocol|src/thread/pthread_mutexattr_setprotocol.c|yes|futex |
+PRIO_PROTECT|pthread_mutex_getprioceiling|src/thread/pthread_mutex_getprioceiling.c|yes||
+PRIO_PROTECT|pthread_mutex_setprioceiling|src/thread/pthread_mutex_setprioceiling.c|yes||
+PRIO_PROTECT|pthread_mutexattr_getprioceiling|-|no||
+PRIO_PROTECT|pthread_mutexattr_setprioceiling|-|no||
+PRIO_SCHED|pthread_attr_getinheritsched|src/thread/pthread_attr_get.c|yes||
+PRIO_SCHED|pthread_attr_getschedpolicy|src/thread/pthread_attr_get.c|yes||
+PRIO_SCHED|pthread_attr_getscope|src/thread/pthread_attr_get.c|yes||
+PRIO_SCHED|pthread_attr_setinheritsched|src/thread/pthread_attr_setinheritsched.c|yes||
+PRIO_SCHED|pthread_attr_setschedpolicy|src/thread/pthread_attr_setschedpolicy.c|yes||
+PRIO_SCHED|pthread_attr_setscope|src/thread/pthread_attr_setscope.c|yes||
+PRIO_SCHED|pthread_getschedparam|src/thread/pthread_getschedparam.c|yes|sched_getparam sched_getscheduler | sched_getparam sched_getscheduler
+PRIO_SCHED|pthread_setschedparam|src/thread/pthread_setschedparam.c|yes|sched_setscheduler | sched_setscheduler
+PRIO_SCHED|pthread_setschedprio|src/thread/pthread_setschedprio.c|yes|sched_setparam | sched_setparam
+PRIO_SCHED|sched_get_priority_max|src/sched/sched_get_priority_max.c|yes|sched_get_priority_max sched_get_priority_min | sched_get_priority_max sched_get_priority_min
+PRIO_SCHED|sched_get_priority_min|src/sched/sched_get_priority_max.c|yes|sched_get_priority_max sched_get_priority_min | sched_get_priority_max sched_get_priority_min
+PRIO_SCHED|sched_getparam|src/sched/sched_getparam.c|yes||
+PRIO_SCHED|sched_getscheduler|src/sched/sched_getscheduler.c|yes||
+PRIO_SCHED|sched_setparam|src/sched/sched_setparam.c|yes||
+PRIO_SCHED|sched_setscheduler|src/sched/sched_setscheduler.c|yes||
+PRIO_SCHED|sched_rr_get_interval|src/sched/sched_rr_get_interval.c|yes|sched_rr_get_interval sched_rr_get_interval_time64 | sched_rr_get_interval sched_rr_get_interval_time64

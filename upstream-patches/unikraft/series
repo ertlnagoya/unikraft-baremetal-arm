@@ -1,0 +1,20 @@
+# Applied in this order by tools/setup-base.sh. These 18 are the ones the measured base had;
+# see upstream-patches/README.md
+pagetable64.S.diff
+posix-time-Makefile.uk.diff
+posix-time-exportsyms.uk.diff
+posix-time-time.c.diff
+posix-time-timer.c.diff
+serial.c.diff
+signal.S.diff
+syscall_handler.c.diff
+syscalls-posix-mmap-Makefile.uk.diff
+syscalls-posix-mmap-exportsyms.uk.diff
+syscalls-posix-mmap-mmap.c.diff
+syscalls-posix-process-rt_sigtimedwait.c.diff
+syscalls-posix-process-signal.c.diff
+syscalls-ukmmap-Makefile.uk.diff
+syscalls-ukmmap-exportsyms.uk.diff
+syscalls-ukmmap-mmap.c.diff
+tty.c.diff
+workaround-hvf-idle-halt-cap-schedcoop.c.diff

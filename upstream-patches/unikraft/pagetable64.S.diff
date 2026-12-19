@@ -1,0 +1,27 @@
+--- /dev/fd/60	2026-07-03 00:00:00.000000000 +0000
++++ /tmp/uk-workspace/unikraft/plat/kvm/arm/pagetable64.S	2026-07-03 00:00:00.000000000 +0000
+@@ -67,18 +67,13 @@
+ 	ldr x2, =TCR_INIT_FLAGS
+ 	msr tcr_el1, x2
+ #else /* !CONFIG_HAVE_PAGING */
+-	/* Get VIRT_BITS from id_aa64mmfr0_el1.PARange */
++	/* Read PARange (needed for TCR_EL1.IPS below). */
+ 	mrs x3, id_aa64mmfr0_el1
+-	ur_addr  x5, tcr_ips_bits
+-	ubfx x4, x3, #0, #4
+-	ldrb w4, [x5, x4]
+-	cmp x4, #52
+-	b.lt setup_tcr_el1
+-	/*
+-	 * We currently do not provide 5-level page tables used in
+-	 * implementing 52-bit virtual addresing with 4K granularity, so we
+-	 * enforce the max VA to 48-bit for PARange >= 52.
+-	 */
++	/* A76 real-HW fix: derive TxSZ from the fixed 48-bit VA
++	 * (__ARM64_VADDR_BITS) of the static page tables, NOT from PARange.
++	 * tcr_ips_bits[PARange] mis-sized T0SZ on CPUs with PARange < 48
++	 * (Cortex-A76 = 40-bit) -> translation faults on higher addresses.
++	 * IPS is still set from PARange via the bfi below. */
+ 	mov x4, #48
+ setup_tcr_el1:
+ 	/* Setup TCR_EL1_TxSZ(64 - VIRT_BITS) for TCR_INIT_FLAGS */

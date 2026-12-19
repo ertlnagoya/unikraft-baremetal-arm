@@ -1,0 +1,24 @@
+# Raspberry Pi 4/5 bare metal (P1). For real hardware: reboots via PSCI when finished + check of RAM above 4 GiB (6 GiB) (reports the number of chunks above 4 GiB as the wait before reboot, 20 s × count)
+CONFIG_ARCH_ARM_64=y
+# Use only instructions that run on both Pi 4 (A72, Armv8.0) and Pi 5 (A76, Armv8.2)
+CONFIG_MCPU_ARM64_CORTEX_A72=y
+CONFIG_PLAT_KVM=y
+CONFIG_KVM_VMM_RPI=y
+CONFIG_KVM_BOOT_PROTO_LXBOOT=y
+CONFIG_OPTIMIZE_PIE=y
+CONFIG_LIBUKCONSOLE=y
+CONFIG_LIBPL011=y
+CONFIG_LIBPL011_EARLY_CONSOLE=y
+CONFIG_LIBUKINTCTLR_GICV2=y
+CONFIG_LIBUKDEBUG_PRINTK=y
+CONFIG_LIBUKPRINT=y
+CONFIG_LIBUKPRINT_PRINTK=y
+CONFIG_LIBUKPRINT_KLVL_INFO=y
+# "library args -- app args". On Pi 4 stdout-path is the mini UART, so point to the PL011 with pl011.base=
+CONFIG_LIBUKLIBPARAM=y
+# A76 workaround (../upstream-patches/README.md, pagetable64.S.diff): do not let -march be pushed up to armv8.5-a
+# CONFIG_LIBUKRANDOM_LCPU is not set
+CONFIG_APPRPIHELLO=y
+CONFIG_APPRPIHELLO_REBOOT=y
+CONFIG_APPRPIHELLO_MEMTEST=y
+CONFIG_APPRPIHELLO_MEMTEST_REPORT_DELAY=y

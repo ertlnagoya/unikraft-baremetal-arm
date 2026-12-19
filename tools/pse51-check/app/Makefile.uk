@@ -1,0 +1,6 @@
+$(eval $(call addlib,apppse51test))
+APPPSE51TEST_SRCS-y += $(APPPSE51TEST_BASE)/pse51test.c
+# Pi 5 bare metal (CONFIG_APPPSE51TEST_RPI): watchdog and RAM copy of the console from rpi-net-port
+APPPSE51TEST_SRCS-$(CONFIG_APPPSE51TEST_RPI) += $(APPPSE51TEST_BASE)/../../../rpi-net-port/rpiwdt.c
+APPPSE51TEST_SRCS-$(CONFIG_APPPSE51TEST_RPI) += $(APPPSE51TEST_BASE)/../../../rpi-net-port/ramlog.c
+APPPSE51TEST_CFLAGS-$(CONFIG_APPPSE51TEST_RPI) += -DPSE51TEST_RPI

@@ -1,0 +1,49 @@
+--- a/plat/kvm/Config.uk
++++ b/plat/kvm/Config.uk
+@@ -199,6 +199,18 @@
+ 		image with this setting never returned and the Pi had to be
+ 		power-cycled. Do not use it without a watchdog.
+ 
++config KVM_RPI_READ_DSUREGS
++	bool "Record the DSU cluster registers instead (experiment)"
++	depends on KVM_RPI_READ_IMPREGS
++	help
++		Keep the DynamIQ Shared Unit (L3 cluster) registers in
++		_libkvmplat_el2_impregs[] instead of the CPU ones, two 32-bit
++		registers per slot (high << 32 | low): CLUSTERECTLR and
++		CLUSTERPWRCTLR, CLUSTERPWRSTAT and CLUSTERPARTCR, CLUSTERBUSQOS
++		and CLUSTERACTLR, CLUSTERCFR and CLUSTERIDR. Only read, under the
++		same conditions as KVM_RPI_READ_IMPREGS. Linux on the Raspberry
++		Pi 5 could read all of them at EL2 (2026-10-30).
++
+ config KVM_DEBUG_RESET_AT
+ 	int "Debug: reset at boot checkpoint (0 = off)"
+ 	depends on ARCH_ARM_64 && !KVM_BOOT_PROTO_EFI_STUB
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -124,6 +124,25 @@
+ 	mrs	x21, S3_0_C15_C1_1		/* CPUACTLR2_EL1 */
+ 	mrs	x28, S3_0_C15_C1_2		/* CPUACTLR3_EL1 */
+ 	mrs	x23, S3_0_C15_C1_4		/* CPUECTLR_EL1 */
++#if CONFIG_KVM_RPI_READ_DSUREGS
++	/* The DSU cluster registers instead, two 32-bit ones per register */
++	mrs	x20, S3_0_C15_C3_4		/* CLUSTERECTLR_EL1 */
++	mrs	x9, S3_0_C15_C3_5		/* CLUSTERPWRCTLR_EL1 */
++	bfi	x9, x20, #32, #32
++	mov	x20, x9
++	mrs	x21, S3_0_C15_C3_7		/* CLUSTERPWRSTAT_EL1 */
++	mrs	x9, S3_0_C15_C4_3		/* CLUSTERPARTCR_EL1 */
++	bfi	x9, x21, #32, #32
++	mov	x21, x9
++	mrs	x28, S3_0_C15_C4_4		/* CLUSTERBUSQOS_EL1 */
++	mrs	x9, S3_0_C15_C3_3		/* CLUSTERACTLR_EL1 */
++	bfi	x9, x28, #32, #32
++	mov	x28, x9
++	mrs	x23, S3_0_C15_C3_0		/* CLUSTERCFR_EL1 */
++	mrs	x9, S3_0_C15_C3_1		/* CLUSTERIDR_EL1 */
++	bfi	x9, x23, #32, #32
++	mov	x23, x9
++#endif /* CONFIG_KVM_RPI_READ_DSUREGS */
+ 4:
+ #endif /* CONFIG_KVM_RPI_READ_IMPREGS */
+ 	el2_to_el1 x24, x9, x10

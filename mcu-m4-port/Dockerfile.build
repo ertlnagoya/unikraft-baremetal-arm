@@ -1,0 +1,6 @@
+# Build environment for the Cortex-M prototype: the image of rpi-baremetal-port plus the bare-metal Arm toolchain
+FROM debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential flex bison python3 git bc libncurses-dev ca-certificates wget unzip \
+      gcc-arm-none-eabi binutils-arm-none-eabi \
+    && rm -rf /var/lib/apt/lists/*

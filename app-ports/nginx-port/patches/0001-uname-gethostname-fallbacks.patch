@@ -1,0 +1,56 @@
+# nginx: fall back when uname() or gethostname() is not available (Unikraft v0.21 has no uname)
+--- a/src/os/unix/ngx_linux_init.c
++++ b/src/os/unix/ngx_linux_init.c
+@@ -36,16 +36,24 @@
+     struct utsname  u;
+ 
+     if (uname(&u) == -1) {
+-        ngx_log_error(NGX_LOG_ALERT, log, ngx_errno, "uname() failed");
+-        return NGX_ERROR;
++        /* Unikraft-port: uname() may return ENOSYS on unikernel runtimes
++         * (Unikraft v0.21 does not implement the syscall). Treat as a
++         * non-fatal warning and fall through with synthetic values, so
++         * Nginx can still bring up listeners and serve traffic. */
++        ngx_log_error(NGX_LOG_WARN, log, ngx_errno,
++                      "uname() failed (unikernel runtime); "
++                      "using synthetic OS identification");
++        (void) ngx_cpystrn(ngx_linux_kern_ostype,
++                           (u_char *) "Unikraft", sizeof(ngx_linux_kern_ostype));
++        (void) ngx_cpystrn(ngx_linux_kern_osrelease,
++                           (u_char *) "0.21.0", sizeof(ngx_linux_kern_osrelease));
++    } else {
++        (void) ngx_cpystrn(ngx_linux_kern_ostype, (u_char *) u.sysname,
++                           sizeof(ngx_linux_kern_ostype));
++        (void) ngx_cpystrn(ngx_linux_kern_osrelease, (u_char *) u.release,
++                           sizeof(ngx_linux_kern_osrelease));
+     }
+ 
+-    (void) ngx_cpystrn(ngx_linux_kern_ostype, (u_char *) u.sysname,
+-                       sizeof(ngx_linux_kern_ostype));
+-
+-    (void) ngx_cpystrn(ngx_linux_kern_osrelease, (u_char *) u.release,
+-                       sizeof(ngx_linux_kern_osrelease));
+-
+     ngx_os_io = ngx_linux_io;
+ 
+     return NGX_OK;
+--- a/src/core/ngx_cycle.c
++++ b/src/core/ngx_cycle.c
+@@ -203,9 +203,14 @@
+ 
+ 
+     if (gethostname(hostname, NGX_MAXHOSTNAMELEN) == -1) {
+-        ngx_log_error(NGX_LOG_EMERG, log, ngx_errno, "gethostname() failed");
+-        ngx_destroy_pool(pool);
+-        return NULL;
++        /* Unikraft-port: gethostname() may return ENOSYS on unikernel runtimes
++         * (Unikraft v0.21 does not implement this syscall). Treat as a
++         * non-fatal warning and substitute a synthetic hostname. */
++        ngx_log_error(NGX_LOG_WARN, log, ngx_errno,
++                      "gethostname() failed (unikernel runtime); "
++                      "using synthetic hostname \"unikraft\"");
++        ngx_cpystrn((u_char *) hostname, (u_char *) "unikraft",
++                    NGX_MAXHOSTNAMELEN);
+     }
+ 
+     /* on Linux gethostname() silently truncates name that does not fit */

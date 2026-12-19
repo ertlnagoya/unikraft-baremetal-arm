@@ -1,0 +1,338 @@
+config APPRPINET
+	bool
+	default y
+
+config APPRPINET_DRVDEBUG
+	bool "Debug output of virtio-net and virtio-pci (UK_DEBUG)"
+	default n
+	depends on APPRPINET
+	help
+	  For diagnosis. Build the virtio-net and virtio-pci drivers with UK_DEBUG
+	  and enable the uk_pr_debug output (LIBUKDEBUG_PRINTD is also needed).
+
+config APPRPINET_RP1GEM
+	bool "Raspberry Pi 5 Ethernet driver (RP1 GEM, bare metal)"
+	default n
+	depends on APPRPINET && KVM_VMM_RPI
+	select LIBUKNETDEV
+	select LIBFDT
+	select LIBUKRANDOM
+	help
+	  rp1gem.c. On Pi 5 bare metal, registers the RP1 Cadence GEM as a uknetdev
+	  (polling). tryboot.txt needs pciex4_reset=0.
+
+config APPRPINET_RUN_SECONDS
+	int "Stop serving after this many seconds (0 = forever)"
+	default 0
+	depends on APPRPINET
+	help
+	  On bare-metal real hardware, wait a fixed time and then finish (there is no UART, so
+	  when done, leave the results in RAM, reboot, return to Linux and read them).
+
+config APPRPINET_RESULT
+	bool "Leave the counters in RAM for Linux to read after the reboot"
+	default n
+	depends on APPRPINET && KVM_VMM_RPI && LIBLWIP
+	help
+	  Leave the number of HTTP requests, the sink and source amounts, etc. at the top of RAM
+	  (../rpi-baremetal-port/include/ukresult.h). pi5 uses mem=8176M, so
+	  this address is excluded from Linux.
+
+config APPRPINET_REBOOT
+	bool "Reboot when done"
+	default n
+	depends on APPRPINET
+	select LIBUKPM
+
+config APPRPINET_RP1GEM_IPV4
+	string "Static IPv4 address in CIDR notation (empty = DHCP)"
+	default ""
+	depends on APPRPINET_RP1GEM
+	help
+	  Static address that rp1gem.c passes to lwIP through the uknetdev einfo
+	  (e.g. "192.0.2.10/24"). If empty, lwIP uses DHCP.
+
+config APPRPINET_RP1GEM_GW
+	string "Static IPv4 gateway"
+	default ""
+	depends on APPRPINET_RP1GEM
+
+config APPRPINET_RP1GEM_LINK_ASYNC
+	bool "Do not wait for the Ethernet link at start"
+	default n
+	depends on APPRPINET_RP1GEM && APPRPINET_RP1GEM_KICKER != 0
+	help
+	  rp1gem.c starts autonegotiation and returns at once instead of waiting for the link (about 3 s); the kicker thread
+	  reports the link when it comes up. The MAC is set for 1000 Mbit/s full duplex. Frames sent before the link
+	  are lost, so this suits a static address (APPRPINET_RP1GEM_IPV4) better than DHCP (ARM_NATIVE_BENCHMARK §2.1).
+
+config APPRPINET_RP1GEM_IRQ
+	bool "Use interrupts (RP1 MSI-X -> BCM2712 MIP -> GIC) instead of polling"
+	default n
+	depends on APPRPINET_RP1GEM
+	select LIBUKINTCTLR
+	help
+	  rp1gem.c receives the RP1 Ethernet interrupt (RP1 interrupt 6) via MSI-X.
+	  Without it, lwIP creates a polling thread.
+
+config APPRPINET_RP1GEM_TUBR
+	bool "rp1gem: also restart TX on the TX-used-bit-read interrupt (TUBR)"
+	default n
+	depends on APPRPINET_RP1GEM_IRQ
+	help
+	  In addition to TX completion (TCOMP), also clear TX stalls left behind on the interrupt raised when a used descriptor is read (TUBR),
+	  and right after TX, if the GEM is about to stop, wait for it to stop and re-kick (end of rp1gem_xmit). This reduces the
+	  reconnect-per-request delay, but the request rate at concurrency 8 drops by about 4% (README §4.4 item 5).
+
+config APPRPINET_RP1GEM_LAT
+	bool "rp1gem: count where a request's time goes (diagnosis)"
+	default n
+	depends on APPRPINET_RP1GEM
+	help
+	  rp1gem.c, rp1gem-lat.h. For TCP frames with a payload: the integral of frames in flight between the RX thread and handing the
+	  answer to the GEM, the delay from the RX interrupt to the RX thread, and how long stalled TX frames waited for their re-kick
+	  (ARM_NATIVE_BENCHMARK §1.6). The app's runner reads them with rp1gem_lat_get().
+
+config APPRPINET_RP1GEM_KICKER
+	int "rp1gem: interval (ms) of the thread that restarts stalled TX (0 = none)"
+	default 0
+	range 0 1000
+	depends on APPRPINET_RP1GEM && LIBUKSCHED
+	help
+	  If nonzero, create a thread that checks for TX stalls left behind at this interval and re-kicks (a countermeasure for the
+	  reconnect-per-request delay of the interrupt build. README §4.4).
+
+config APPRPINET_RP1GEM_KICKER_RX_COUNTONLY
+	bool "rp1gem: the kicker only counts RX frames left in the ring (debug)"
+	default n
+	depends on APPRPINET_RP1GEM_KICKER != 0 && APPRPINET_RP1GEM_IRQ
+	help
+	  For diagnosis. The kicker thread only counts frames left in the ring while RX interrupts are awaited,
+	  and does not wake the RX thread.
+
+config APPRPINET_RP1GEM_RXFLUSH
+	bool "rp1gem: read a GEM register before the last look at an empty RX ring"
+	default n
+	depends on APPRPINET_RP1GEM_IRQ
+	help
+	  When the RX thread finds the ring empty and re-enables the RX interrupt, read GEM_ISR once
+	  before looking at the ring the last time. A read through PCIe does not complete before the
+	  RP1's earlier writes upstream (descriptor write-backs) have arrived, so a frame whose RCOMP
+	  interrupt was already taken but whose descriptor was not yet visible is not left in the
+	  ring (README §4.4 item 14, §5 item 1). 2026-10-29: frames found at the head of the ring
+	  with the RX interrupt open went from 163-182 to 148-153 per run (3 runs each), and frames
+	  stuck across two checks did not occur with or without it, so it stays off.
+
+config APPRPINET_RP1GEM_INTMOD_RX
+	int "rp1gem: RX interrupt moderation written to GEM INTMOD, in 800 ns steps (0 = do not write)"
+	default 0
+	range 0 255
+	depends on APPRPINET_RP1GEM_IRQ
+	help
+	  If nonzero, rp1gem_start writes this to the RX field (bits 7:0) of GEM INTMOD (0x05c) and 0 to the TX field. The GEM
+	  then raises the RX interrupt this many 800 ns steps after a frame. Linux macb with rx-usecs 1 writes 1 step, and that
+	  avoided the about 200 ms stalls that native Linux shows with moderation 0 (ARM_NATIVE_BENCHMARK §1.7). Tried as a
+	  replacement for the kicker thread's RX wake-up (README §4.4 item 11, 14). Off (0) leaves INTMOD as the firmware left it (0).
+
+config APPRPINET_RP1GEM_TRACE
+	int "rp1gem: entries of the per-frame trace (0 = none, debug)"
+	default 0
+	range 0 1400000
+	depends on APPRPINET_RP1GEM_IRQ && APPRPINET_RESULT
+	help
+	  For diagnosis (ARM_NATIVE_BENCHMARK §1.7). Record RX interrupts, frames taken from the ring and handed to the GEM (with the peer's
+	  TCP port), RX interrupt re-enables, TX re-kicks and frames the kicker finds, 8 bytes each with a ns time, until full. At the end
+	  the trace is copied to 0x1ff400000 (up to 11 MiB, below the result table) for ../rpi-baremetal-port/pi-trace.py. Also checks at
+	  each RX interrupt whether the head descriptor is already visible, and waits up to 5 us if not (gem_rcomp_* in the results).
+
+config APPRPINET_RP1GEM_COMMCLK
+	bool "rp1gem: set PCIe Common Clock Configuration on the RP1 link and retrain it"
+	default n
+	help
+	  Set Link Control bit 6 (Common Clock Configuration) of the RC and RP1 and retrain the link before setting up the interrupts.
+	  Linux sets it at boot (both ends read 0x0042 there, ASPM L1 and common clock); the firmware leaves 0x0000 for bare metal.
+	  ARM_NATIVE_BENCHMARK §1.7: is bare metal's 18 us longer path outside the server this setting? The time the retraining took
+	  is left as pcie_commclk_ns and the Link Control after it in pcie_*_lnkctl.
+
+config APPRPINET_RP1GEM_AMP
+	hex "rp1gem: value written to the GEM's AXI maximum pipeline register (AMP, 0x054; 0 = do not write)"
+	default 0x00010808
+	depends on APPRPINET_RP1GEM
+	help
+	  If nonzero, rp1gem_start writes this to AMP before starting the GEM. Linux macb on the Pi 5 leaves 0x00010808 there (up to 8
+	  AXI reads and 8 writes outstanding, bit 16 set); left alone it reads 0x00000101 on bare metal, the reset value (one of each)
+	  (ARM_NATIVE_BENCHMARK §1.7, 2026-11-05). Default 0x00010808 from 2026-11-06; records before that were made without writing
+	  it (set 0x0 to reproduce them).
+
+config APPRPINET_RPIRNG
+	bool "Seed ukrandom from the Raspberry Pi hardware RNG (iproc-rng200)"
+	default n
+	depends on APPRPINET && KVM_VMM_RPI
+	select LIBUKRANDOM
+	help
+	  rpirng.c. Uses the BCM2712 iproc-rng200 (0x107d208000) as the seed for ukrandom.
+
+config APPRPINET_RP1GEM_TXSPLIT
+	bool "rp1gem: split each TX frame over several descriptors"
+	default n
+	depends on APPRPINET_RP1GEM
+	help
+	  Split each TX frame into TXD fragments (descriptors). With one descriptor per frame, TX stalls unless we wait for
+	  TX completion of the same cache line (TXGROUP). With splitting no wait is needed and TX bandwidth goes up (2: 337 -> 848 Mbit/s, wired).
+
+config APPRPINET_RP1GEM_TXFRAMES
+	int "rp1gem: TX ring size in frames"
+	default 32
+	range 8 256
+	depends on APPRPINET_RP1GEM
+	help
+	  Number of frames in the TX ring (a multiple of 4). The number of descriptors is this times TXD.
+
+config APPRPINET_RP1GEM_RXN
+	int "rp1gem: RX ring size (descriptors, multiple of 4)"
+	default 1024
+	range 64 1024
+	depends on APPRPINET_RP1GEM
+
+config APPRPINET_RP1GEM_TXD
+	int "rp1gem: descriptors per TX frame (2 or 4)"
+	range 2 4
+	default 2
+	depends on APPRPINET_RP1GEM_TXSPLIT
+
+config APPRPINET_RP1GEM_EXTBD
+	bool "rp1gem: extended (24-byte) descriptors like Linux macb (debug)"
+	default n
+	depends on APPRPINET_RP1GEM
+	help
+	  For diagnosis. Set DMACFG bits 28 and 29 (RX and TX extended descriptors), making descriptors 24 bytes
+	  (same layout as Linux macb). Use only when the descriptors can be placed in non-cacheable memory.
+
+config APPRPINET_RP1GEM_TXCSUM
+	bool "rp1gem: let the GEM generate TX checksums (TXCOEN) like Linux macb"
+	default n
+	depends on APPRPINET_RP1GEM
+	help
+	  Set DMACFG TXCOEN and let the GEM generate the TX IPv4, TCP and UDP checksums. lwIP fills them in software,
+	  so the driver zeroes the fields before handing the frame over (same as Linux macb).
+
+config APPRPINET_RP1GEM_TXTERM
+	bool "rp1gem: write the terminating TX descriptor like Linux macb"
+	default n
+	depends on APPRPINET_RP1GEM && !APPRPINET_RP1GEM_TXSPLIT
+	help
+	  Before handing over a frame, the CPU writes the used mark into the next descriptor (terminator), leaving one gap in the ring (same as Linux
+	  macb_tx_map). Without this, TX stalled unless we waited for TX completion of the same cache line. Use with TXGROUP = 0.
+
+config APPRPINET_RP1GEM_FORCE100
+	bool "rp1gem: advertise only 10/100 Mbit/s (debug)"
+	default n
+	depends on APPRPINET_RP1GEM
+	help
+	  For diagnosis. Remove the PHY 1000BASE-T advertisement and bring the link up at 100 Mbit/s (checking 10 and 100).
+
+config APPRPINET_RP1GEM_FORCE10
+	bool "rp1gem: advertise only 10 Mbit/s (debug)"
+	default n
+	depends on APPRPINET_RP1GEM
+	help
+	  For diagnosis. Remove the PHY 1000BASE-T and 100BASE-TX advertisements and bring the link up at 10 Mbit/s.
+
+config APPRPINET_RP1GEM_TXTERM_NOWRITE
+	bool "rp1gem: TXTERM gap only, without writing the terminator (debug)"
+	default n
+	depends on APPRPINET_RP1GEM_TXTERM
+	help
+	  For diagnosis. Wait for the next descriptor to become free (leave the gap), but do not write the terminator mark.
+
+config APPRPINET_RP1GEM_TXRESYNC
+	bool "rp1gem: put TBQP back on the first unsent descriptor when TX stalls"
+	default n
+	depends on APPRPINET_RP1GEM && APPRPINET_RP1GEM_KICKER != 0
+	help
+	  For diagnosis. With one descriptor per frame and a TX ring of 36 slots or fewer, the GEM can run past
+	  descriptors marked used in memory and stop beyond the unsent ones. When a re-kick finds the GEM stopped
+	  and TBQP not on the first unsent descriptor, disable TX, write TBQP there and enable TX again.
+	  Done only from the kicker thread, when the same frame was unsent at its previous check.
+	  Does not work yet: on 2026-10-31 the guest hung (watchdog reset) in all tries (README §4.8).
+
+config APPRPINET_RP1GEM_HWTS
+	bool "rp1gem: the GEM's own RX and TX time stamps in the trace (debug)"
+	default n
+	depends on APPRPINET_RP1GEM_EXTBD && APPRPINET_RP1GEM_TRACE != 0 && APPRPINET_RP1GEM_KICKER != 0 && APPRPINET_RP1GEM_TXTERM
+	help
+	  For diagnosis (ARM_NATIVE_BENCHMARK §1.7). Start the GEM's time stamp unit (TSU) if it is stopped, have it stamp every frame in
+	  the extended descriptors, and add to the trace the time the MAC saw each received frame (kind 11) and sent each transmitted
+	  frame (kind 12), plus (CPU time, TSU time) pairs every 50 ms from the kicker thread (kinds 13 and 14).
+	  Read with ../rpi-memcached-port/hwts-align.py.
+
+config APPRPINET_RP1GEM_TXDUMP
+	bool "rp1gem: dump the TX ring when TX stalls (debug)"
+	default n
+	depends on APPRPINET_RP1GEM && APPRPINET_RESULT
+	help
+	  For diagnosis. If tx_kick runs 100,000 times in a row (500 times, about 1 s, with the kicker thread) while the last
+	  handed-over descriptor is still unsent, leave the descriptor ring and the record of recent TX in ukdump.
+
+config APPRPINET_RPIWDT
+	bool "Reset the Pi 5 with the hardware watchdog when the image hangs"
+	default n
+	depends on APPRPINET && KVM_VMM_RPI && APPRPINET_RUN_SECONDS != 0
+	help
+	  rpiwdt.c. Arms the BCM2712 PM watchdog with 15 seconds at boot, and extends it in the main loop and in RX processing.
+	  If things stop, the whole system is reset and the firmware boots Linux (tryboot is one-shot).
+	  In the interrupt build RX processing runs only when something is received, so do not use it in the non-terminating build (RUN_SECONDS = 0).
+
+config APPRPINET_RP1GEM_TXGROUP
+	int "Wait for the whole group of 4 TX descriptors even with uncached descriptors"
+	default 1
+	range 0 1
+	depends on APPRPINET_RP1GEM
+	help
+	  If 1 (default), TX waits until the same group of 4 is free even when the descriptors could be placed in non-cacheable memory.
+	  With 0 it looks at only one descriptor before writing the next, but on 2026-10-24 TX stalled frequently and bandwidth
+	  dropped to 1/10. Not used with TXSPLIT (splitting frames makes the wait unnecessary).
+
+config APPRPINET_TLSFSTATS
+	bool "Print TLSF's own statistics (peak since main) at the end (resource comparison)"
+	default n
+	depends on APPRPINET_RUN_SECONDS != 0 && LIBUKBOOT_INITTLSF
+	help
+	  main.c. When TLSF is the default allocator, prints the peak usage counted by TLSF (including block management
+	  overhead) as an increment from the start of main, and also leaves it in the result table. Same counting as
+	  APPRPINGINX_TLSFSTATS in ../rpi-nginx-port.
+
+config APPRPINET_UART0
+	bool "Also print the console output on GPIO 14/15 (RP1 UART0)"
+	default n
+	depends on APPRPINET && KVM_VMM_RPI
+	select LIBUKCONSOLE
+	help
+	  rpiuart0.c. Also outputs what goes to console 0 (debug UART) to UART0 on 40-pin header pins 8 and 10 (GPIO 14/15)
+	  (115200 8N1). tryboot.txt needs pciex4_reset=0 (without it this is not used).
+
+config APPRPINET_RAMLOG
+	bool "Copy the console output to RAM for Linux to read after the reboot (debug)"
+	default n
+	depends on APPRPINET && KVM_VMM_RPI
+	select LIBUKCONSOLE
+	help
+	  ramlog.c. Also copies ukconsole output (boot log, UK_CRASH messages) to RAM (0x1fff40000, 128 KiB).
+	  Read with ../rpi-baremetal-port/pi-ramlog.py from Linux after returning.
+
+config RPI_HEAPSPREAD
+	bool "Spread the default heap over the 1 GiB regions of the Pi 5 DRAM"
+	default n
+	help
+	  ../rpi-baremetal-port/heapspread.c, ARM_NATIVE_BENCHMARK §4.10. Heap addresses stop
+	  being physical addresses.
+
+config RPI_HEAPSPREAD_MB
+	int "MiB taken from each region"
+	default 64
+	depends on RPI_HEAPSPREAD
+
+config RPI_HEAPSPREAD_CHUNK_KB
+	int "Interleaving unit in KiB (64 uses the contiguous bit)"
+	default 64
+	depends on RPI_HEAPSPREAD

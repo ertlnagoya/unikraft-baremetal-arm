@@ -1,0 +1,91 @@
+Alignment of the linker tables (sections of entries that are walked as arrays) on 32-bit targets.
+Entries declared with __align(8) whose size is not a multiple of 8 on 32-bit (earlytab: one pointer,
+thread inittab: 12 bytes, syscall enter/exit tabs: one pointer, libparam: 28 bytes) get padding
+between them, and the walker reads the padding as an entry (a branch to address 0 or to a term
+function). They are aligned to the pointer size instead, which is 8 on 64-bit targets (no change
+there). The inittab start symbol is set outside its output section; after the 4-byte constructor
+table it was 4 bytes before the first 8-byte aligned entry, so every init call was shifted by one
+pointer. It is aligned to 8 first.
+
+diff --git a/lib/syscall_shim/include/uk/syscall_entertab.h b/lib/syscall_shim/include/uk/syscall_entertab.h
+index d3291ff..45fd6a6 100644
+--- a/lib/syscall_shim/include/uk/syscall_entertab.h
++++ b/lib/syscall_shim/include/uk/syscall_entertab.h
+@@ -100,7 +100,7 @@ extern __thread unsigned long uk_syscall_nested_depth;
+  */
+ #define __UK_SYSCALL_ENTERTAB_ENTRY(fn, prio)				\
+ 	static const struct uk_syscall_entertab_entry			\
+-	__used __section(".uk_syscall_entertab" #prio) __align(8)	\
++	__used __section(".uk_syscall_entertab" #prio) __align(__SIZEOF_POINTER__)	\
+ 		__uk_syscall_entertab ## prio ## _ ## fn = {		\
+ 		.func = (fn),						\
+ 	}
+diff --git a/lib/syscall_shim/include/uk/syscall_exittab.h b/lib/syscall_shim/include/uk/syscall_exittab.h
+index b134fd4..58e0ea7 100644
+--- a/lib/syscall_shim/include/uk/syscall_exittab.h
++++ b/lib/syscall_shim/include/uk/syscall_exittab.h
+@@ -100,7 +100,7 @@ extern __thread unsigned long uk_syscall_nested_depth;
+  */
+ #define __UK_SYSCALL_EXITTAB_ENTRY(fn, prio)				\
+ 	static const struct uk_syscall_exittab_entry			\
+-	__used __section(".uk_syscall_exittab" #prio) __align(8)	\
++	__used __section(".uk_syscall_exittab" #prio) __align(__SIZEOF_POINTER__)	\
+ 		__uk_syscall_exittab ## prio ## _ ## fn = {		\
+ 		.func = (fn),						\
+ 	}
+diff --git a/lib/ukboot/include/uk/boot/earlytab.h b/lib/ukboot/include/uk/boot/earlytab.h
+index ef60c70..8b03324 100644
+--- a/lib/ukboot/include/uk/boot/earlytab.h
++++ b/lib/ukboot/include/uk/boot/earlytab.h
+@@ -27,7 +27,8 @@ extern const struct uk_boot_earlytab_entry uk_boot_earlytab_end;
+ 
+ #define _UK_EARLYTAB_ENTRY(init_fn, prio)				\
+ 	static const struct uk_boot_earlytab_entry			\
+-	__used __section(".uk_boot_earlytab" #prio) __align(8)		\
++	__used __section(".uk_boot_earlytab" #prio)			\
++	__align(__SIZEOF_POINTER__)	/* entries must be contiguous */	\
+ 	__uk_boot_earlytab ## prio ## _ ## init_fn = {			\
+ 		.init = (init_fn),					\
+ 	}
+diff --git a/lib/uklibparam/include/uk/libparam.h b/lib/uklibparam/include/uk/libparam.h
+index c0dca15..4cde531 100644
+--- a/lib/uklibparam/include/uk/libparam.h
++++ b/lib/uklibparam/include/uk/libparam.h
+@@ -150,7 +150,7 @@ struct uk_libparam_param {
+ 	static struct uk_libparam_pdata __UK_LIBPARAM_DATA_NAME(arg_var);\
+ 	static const struct uk_libparam_param				\
+ 	__used __section("." STRINGIFY(UK_LIBPARAM_PARAMSECTION_NAME))	\
+-	__align(8) __UK_LIBPARAM_PARAM_NAME(arg_var) = {		\
++	__align(__SIZEOF_POINTER__) __UK_LIBPARAM_PARAM_NAME(arg_var) = {		\
+ 		.prefix = STRINGIFY(UK_LIBPARAM_LIBPREFIX),		\
+ 		.name   = STRINGIFY(arg_var),				\
+ 		.desc   = arg_desc,					\
+diff --git a/lib/uksched/include/uk/thread.h b/lib/uksched/include/uk/thread.h
+index 7834b4a..aa60405 100644
+--- a/lib/uksched/include/uk/thread.h
++++ b/lib/uksched/include/uk/thread.h
+@@ -754,7 +754,7 @@ struct uk_thread_inittab_entry {
+ 
+ #define __UK_THREAD_INITTAB_ENTRY(init_fn, term_fn, prio, arg_flags)	\
+ 	static const struct uk_thread_inittab_entry			\
+-	__used __section(".uk_thread_inittab" # prio) __align(8)	\
++	__used __section(".uk_thread_inittab" # prio) __align(__SIZEOF_POINTER__)	\
+ 		__uk_thread_inittab ## prio ## _ ## init_fn ## _ ## term_fn = {\
+ 		.flags = (arg_flags),					\
+ 		.init = (init_fn),					\
+diff --git a/plat/common/include/uk/plat/common/common.lds.h b/plat/common/include/uk/plat/common/common.lds.h
+index 28dabf0..d7a8329 100644
+--- a/plat/common/include/uk/plat/common/common.lds.h
++++ b/plat/common/include/uk/plat/common/common.lds.h
+@@ -122,6 +122,11 @@
+ 	uk_ctortab_end = .;
+ 
+ #define INITTAB_SECTION							\
++	/* Entries are 8-byte aligned; the start symbol must be too	\
++	 * (on 32-bit targets the constructor table before ends	\
++	 * on a 4-byte boundary)						\
++	 */								\
++	. = ALIGN(0x8);							\
+ 	uk_inittab_start = .;						\
+ 	.uk_inittab :							\
+ 	{								\

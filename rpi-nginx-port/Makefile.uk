@@ -1,0 +1,39 @@
+################################################################################
+# rpi-nginx-port — run nginx (app-ports/nginx-port, as an L= library) on Pi 5 bare metal and
+# QEMU/KVM. What is here is the drivers (from ../rpi-net-port) and the bare-metal runner (runner.c)
+################################################################################
+
+$(eval $(call addlib_s,apprpinginx,y))
+
+APPRPINGINX_SRCS-$(CONFIG_APPRPINGINX_RUNNER) += $(APPRPINGINX_BASE)/runner.c
+# TLSF's own statistics (APPRPINGINX_TLSFSTATS). Enable TLSF_STATISTIC without modifying lib-tlsf
+LIBTLSF_CFLAGS-$(CONFIG_APPRPINGINX_TLSFSTATS) += -DTLSF_STATISTIC=1
+APPRPINGINX_SRCS-$(CONFIG_APPRPINET_RP1GEM) += $(APPRPINGINX_BASE)/../rpi-net-port/rp1gem.c
+APPRPINGINX_SRCS-$(CONFIG_APPRPINET_RPIRNG) += $(APPRPINGINX_BASE)/../rpi-net-port/rpirng.c
+APPRPINGINX_SRCS-$(CONFIG_APPRPINET_RPIWDT) += $(APPRPINGINX_BASE)/../rpi-net-port/rpiwdt.c
+APPRPINGINX_SRCS-$(CONFIG_APPRPINET_RAMLOG) += $(APPRPINGINX_BASE)/../rpi-net-port/ramlog.c
+APPRPINGINX_SRCS-$(CONFIG_APPRPINET_UART0) += $(APPRPINGINX_BASE)/../rpi-net-port/rpiuart0.c
+APPRPINGINX_CINCLUDES-$(CONFIG_APPRPINET_RP1GEM) += -I$(UK_PLAT_COMMON_BASE)/include
+APPRPINGINX_CINCLUDES-y += -I$(APPRPINGINX_BASE)/../rpi-baremetal-port/include
+
+# On bare metal, the firmware passes Linux's cmdline.txt (plus arguments it adds itself) via the DT bootargs, and ukboot
+# turns that into argv. nginx stops on them as unknown options, so main is wrapped and argv is reduced to just "nginx"
+# (__wrap_main in runner.c)
+# --wrap is added only to the final link (if it is also added to this library's partial link, after runner.c's __real_main becomes main
+# it is turned into __wrap_main again at the final link and keeps calling itself. This hung on 2026-10-25)
+ifeq ($(CONFIG_APPRPINGINX_RUNNER),y)
+LDFLAGS-y += -Wl,--wrap=main
+endif
+
+# For diagnosis (CONFIG_APPRPINGINX_TRACE): wrap nginx startup-stage functions (tracewrap.c). nginx is partially linked into one library,
+# so --wrap is added at that stage (APPNGINX_LDFLAGS)
+APPRPINGINX_SRCS-$(CONFIG_APPRPINGINX_TRACE) += $(APPRPINGINX_BASE)/tracewrap.c
+NGX_TRACE_FNS := ngx_strerror_init ngx_time_init ngx_log_init ngx_create_pool ngx_os_init ngx_preinit_modules \
+		 ngx_init_cycle ngx_init_signals ngx_create_pidfile ngx_single_process_cycle
+APPNGINX_LDFLAGS-$(CONFIG_APPRPINGINX_TRACE) += $(foreach f,$(NGX_TRACE_FNS),-Wl$(comma)--wrap=$(f))
+# Add the same --wrap to the final link as well, to bind tracewrap.c's __real_* to the original functions
+LDFLAGS-$(CONFIG_APPRPINGINX_TRACE) += $(foreach f,$(NGX_TRACE_FNS),-Wl$(comma)--wrap=$(f))
+
+# Spread the default heap over the Pi 5 DRAM regions (ARM_NATIVE_BENCHMARK §4.10)
+APPRPINGINX_SRCS-$(CONFIG_RPI_HEAPSPREAD) += $(APPRPINGINX_BASE)/../rpi-baremetal-port/heapspread.c
+APPRPINGINX_CINCLUDES-$(CONFIG_RPI_HEAPSPREAD) += -I$(APPRPINGINX_BASE)/../rpi-baremetal-port/include

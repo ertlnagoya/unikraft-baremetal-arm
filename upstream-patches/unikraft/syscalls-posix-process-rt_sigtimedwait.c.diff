@@ -1,0 +1,16 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-process/signal/rt_sigtimedwait.c
++++ /tmp/uk-workspace/unikraft/lib/posix-process/signal/rt_sigtimedwait.c
+@@ -33,7 +33,12 @@
+ 	if (unlikely(!set))
+ 		return -EINVAL;
+ 
+-	if (unlikely(sigsetsize != sizeof(sigset_t)))
++	/* The kernel ABI sigset size is the kernel's own sigset
++	 * (one long on 64-bit, what the libc passes as _NSIG/8 = 8),
++	 * NOT the libc's userspace sigset_t (128 bytes on musl).
++	 * Comparing against the latter rejects every call.
++	 */
++	if (unlikely(sigsetsize != sizeof(uk_sigset_t)))
+ 		return -EINVAL;
+ 
+ 	pthread = uk_pthread_current();

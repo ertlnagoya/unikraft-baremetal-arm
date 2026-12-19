@@ -1,0 +1,171 @@
+diff --git a/plat/common/bootinfo_fdt.c b/plat/common/bootinfo_fdt.c
+index f3dc27a..8444ded 100644
+--- a/plat/common/bootinfo_fdt.c
++++ b/plat/common/bootinfo_fdt.c
+@@ -8,7 +8,9 @@
+ #include <uk/plat/common/bootinfo.h>
+ #include <uk/plat/common/sections.h>
+ #include <uk/pm.h>
++#include <uk/print.h>
+ #include <libfdt.h>
++#include <string.h>
+ 
+ #define ukplat_bootinfo_crash(s)		uk_pm_syscrash()
+ 
+@@ -18,26 +20,30 @@ static void fdt_bootinfo_mem_mrd(struct ukplat_bootinfo *bi, void *fdtp)
+ 	int prop_len, prop_min_len;
+ 	__u64 mem_base, mem_sz;
+ 	int naddr, nsz, nmem;
+-	const __u64 *regs;
+-	int rc;
++	const fdt32_t *regs;
++	int rc, i;
+ 
+ 	nmem = fdt_node_offset_by_prop_value(fdtp, -1, "device_type",
+ 					     "memory", sizeof("memory"));
+ 	if (unlikely(nmem < 0))
+ 		ukplat_bootinfo_crash("No memory found in DTB");
+ 
+-	naddr = fdt_address_cells(fdtp, nmem);
+-	if (unlikely(naddr < 0 || naddr >= FDT_MAX_NCELLS))
++	/* The cell sizes of "reg" are those of the parent node. Do not
++	 * assume 2 and 2: the Raspberry Pi 4 uses 2 address cells and 1
++	 * size cell.
++	 */
++	naddr = fdt_address_cells(fdtp, fdt_parent_offset(fdtp, nmem));
++	if (unlikely(naddr < 1 || naddr > 2))
+ 		ukplat_bootinfo_crash("Could not find proper address cells!");
+ 
+-	nsz = fdt_size_cells(fdtp, nmem);
+-	if (unlikely(nsz < 0 || nsz >= FDT_MAX_NCELLS))
++	nsz = fdt_size_cells(fdtp, fdt_parent_offset(fdtp, nmem));
++	if (unlikely(nsz < 1 || nsz > 2))
+ 		ukplat_bootinfo_crash("Could not find proper size cells!");
+ 
+ 	/*
+ 	 * The property must contain at least the start address
+-	 * and size, each of which is 8-bytes.
+-	 * For now, we only support one memory bank.
++	 * and size of one bank.
++	 * For now, we only support one memory bank: the first one.
+ 	 * TODO: Support more than one memory@ node/regs/ranges properties.
+ 	 */
+ 	prop_len = 0;
+@@ -46,8 +52,12 @@ static void fdt_bootinfo_mem_mrd(struct ukplat_bootinfo *bi, void *fdtp)
+ 	if (unlikely(!regs || prop_len < prop_min_len))
+ 		ukplat_bootinfo_crash("Bad 'reg' property or more than one memory bank.");
+ 
+-	mem_sz = fdt64_to_cpu(regs[1]);
+-	mem_base = fdt64_to_cpu(regs[0]);
++	mem_base = 0;
++	for (i = 0; i < naddr; i++)
++		mem_base = (mem_base << 32) | fdt32_to_cpu(regs[i]);
++	mem_sz = 0;
++	for (i = 0; i < nsz; i++)
++		mem_sz = (mem_sz << 32) | fdt32_to_cpu(regs[naddr + i]);
+ 	if (unlikely(!RANGE_CONTAIN(mem_base, mem_sz,
+ 				    __BASE_ADDR, __END - __BASE_ADDR)))
+ 		ukplat_bootinfo_crash("Image outside of RAM");
+@@ -86,6 +96,94 @@ end_mrd:
+ 		ukplat_bootinfo_crash("Could not add free memory descriptor");
+ }
+ 
++static void fdt_bootinfo_rsv_insert(struct ukplat_bootinfo *bi, void *fdtp,
++				    __u64 base, __u64 size)
++{
++	struct ukplat_memregion_desc mrd = {0};
++	int rc;
++
++	if (!size)
++		return;
++
++	/* The coalescing of memory regions only lets reserved regions cut
++	 * into free memory. The DTB and the kernel must not be reserved,
++	 * which some boot loaders do for the DTB they pass.
++	 */
++	if (RANGE_OVERLAP(base, size, (__u64)fdtp, fdt_totalsize(fdtp)) ||
++	    RANGE_OVERLAP(base, size, __BASE_ADDR, __END - __BASE_ADDR)) {
++		uk_pr_warn("Ignoring reserved memory %012lx-%012lx: overlaps the DTB or the kernel\n",
++			   base, base + size);
++		return;
++	}
++
++	mrd.pbase = (__paddr_t)UK_PAGING_PAGE_ALIGN_DOWN(base);
++	mrd.vbase = (__vaddr_t)UK_PAGING_PAGE_ALIGN_DOWN(base);
++	mrd.pg_off = base - mrd.pbase;
++	mrd.len = size;
++	mrd.pg_count = UK_PAGING_PAGE_COUNT(mrd.pg_off + mrd.len);
++	mrd.type = UKPLAT_MEMRT_RESERVED;
++	mrd.flags = UKPLAT_MEMRF_READ;
++
++	rc = ukplat_memregion_list_insert(&bi->mrds, &mrd);
++	if (unlikely(rc < 0))
++		ukplat_bootinfo_crash("Could not add reserved memory descriptor");
++}
++
++/* Keep the memory that the firmware reserved out of the free memory: the
++ * /memreserve/ entries of the DTB header and the /reserved-memory children
++ * marked no-map (e.g., the TF-A image at 0 on the Raspberry Pi 5). Reusable
++ * pools (CMA and the like) are left as free memory.
++ */
++static void fdt_bootinfo_rsv_mrd(struct ukplat_bootinfo *bi, void *fdtp)
++{
++	int nrsv, naddr, nsz, node, prop_len, i;
++	const fdt32_t *regs;
++	const char *status;
++	__u64 base, size;
++
++	for (i = 0; i < fdt_num_mem_rsv(fdtp); i++) {
++		if (fdt_get_mem_rsv(fdtp, i, &base, &size) == 0)
++			fdt_bootinfo_rsv_insert(bi, fdtp, base, size);
++	}
++
++	nrsv = fdt_path_offset(fdtp, "/reserved-memory");
++	if (nrsv < 0)
++		return;
++
++	naddr = fdt_address_cells(fdtp, nrsv);
++	nsz = fdt_size_cells(fdtp, nrsv);
++	if (unlikely(naddr < 1 || naddr > 2 || nsz < 0 || nsz > 2))
++		return;
++
++	fdt_for_each_subnode(node, fdtp, nrsv) {
++		if (!fdt_getprop(fdtp, node, "no-map", NULL))
++			continue;
++
++		status = fdt_getprop(fdtp, node, "status", NULL);
++		if (status && strcmp(status, "okay") && strcmp(status, "ok"))
++			continue;
++
++		regs = fdt_getprop(fdtp, node, "reg", &prop_len);
++		if (!regs)
++			continue;
++
++		for (i = 0; (i + 1) * (naddr + nsz) * (int)sizeof(fdt32_t) <=
++			    prop_len; i++) {
++			const fdt32_t *r = regs + i * (naddr + nsz);
++
++			base = fdt32_to_cpu(r[0]);
++			if (naddr == 2)
++				base = (base << 32) | fdt32_to_cpu(r[1]);
++
++			size = nsz ? fdt32_to_cpu(r[naddr]) : 0;
++			if (nsz == 2)
++				size = (size << 32) | fdt32_to_cpu(r[naddr + 1]);
++
++			fdt_bootinfo_rsv_insert(bi, fdtp, base, size);
++		}
++	}
++}
++
+ static void fdt_bootinfo_cmdl_init(struct ukplat_bootinfo *bi, void *fdtp)
+ {
+ 	const void *fdt_cmdl;
+@@ -183,6 +281,7 @@ void ukplat_bootinfo_fdt_setup(void *fdtp)
+ 
+ 	fdt_bootinfo_fdt_mrd(bi, fdtp);
+ 	fdt_bootinfo_mem_mrd(bi, fdtp);
++	fdt_bootinfo_rsv_mrd(bi, fdtp);
+ 	fdt_bootinfo_initrd_mrd(bi, fdtp);
+ 
+ 	fdt_bootinfo_cmdl_init(bi, fdtp);

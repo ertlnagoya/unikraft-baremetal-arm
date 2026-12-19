@@ -1,0 +1,58 @@
+--- a/Config.uk
++++ b/Config.uk
+@@ -40,6 +40,16 @@
+ 	  optimized routines) instead of the generic C versions. memcpy uses
+ 	  general-purpose registers only; memset uses SIMD (q registers) and
+ 	  DC ZVA, hence the FPSIMD dependency. memmove stays in C.
++
++config LIBMUSL_STRCSPN_INIT
++	bool "Clear strcspn's byte set without calling memset"
++	default n
++	help
++	  musl's strcspn clears its 32-byte set with memset, and musl is built
++	  without builtins, so every call with two or more reject characters
++	  also calls memset (in speedtest1, 847,461 of 1,246,079 memset calls).
++	  string/strcspn.c in this library clears it with its initializer, as
++	  musl's strspn does.
+ 
+ config LIBMUSL_AARCH64_AOR_STRING
+ 	bool "Use the Arm Optimized Routines memcpy, memmove, memset and memcmp on aarch64"
+--- a/Makefile.uk.musl.string
++++ b/Makefile.uk.musl.string
+@@ -41,7 +41,11 @@
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strchrnul.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strcmp.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strcpy.c
++ifeq ($(CONFIG_LIBMUSL_STRCSPN_INIT),y)
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/strcspn.c|init
++else
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strcspn.c
++endif
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strdup.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strerror_r.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/strlcat.c
+--- /dev/null
++++ b/string/strcspn.c
+@@ -0,0 +1,22 @@
++/* strcspn.c — musl 1.2.3 src/string/strcspn.c with the byte set cleared by its initializer
++ * (Unikraft lib-musl patch, LIBMUSL_STRCSPN_INIT). musl is built without builtins, so the original
++ * memset(byteset, 0, 32) is a call to memset on every strcspn with two or more reject characters;
++ * strspn.c already clears its set this way, which the compiler turns into four stores.
++ * Copyright © 2005-2020 Rich Felker, et al. (MIT, see COPYRIGHT in musl)
++ */
++#include <string.h>
++
++#define BITOP(a,b,op) \
++ ((a)[(size_t)(b)/(8*sizeof *(a))] op (size_t)1<<((size_t)(b)%(8*sizeof *(a))))
++
++size_t strcspn(const char *s, const char *c)
++{
++	const char *a = s;
++	size_t byteset[32/sizeof(size_t)] = { 0 };
++
++	if (!c[0] || !c[1]) return __strchrnul(s, *c)-a;
++
++	for (; *c && BITOP(byteset, *(unsigned char *)c, |=); c++);
++	for (; *s && !BITOP(byteset, *(unsigned char *)s, &); s++);
++	return s-a;
++}

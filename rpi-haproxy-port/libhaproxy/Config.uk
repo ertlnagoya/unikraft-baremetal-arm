@@ -1,0 +1,77 @@
+# rpi-haproxy-port/libhaproxy: the configuration of the KVM version of haproxy-port with the selects of virtio, of the binary
+# buddy allocator and of the -initrd file system removed (bare-metal rpi has no PCI; the network driver, the allocator and the
+# embedded initrd are chosen in the defconfig). Otherwise the same as haproxy-port
+### Invisible option for dependencies (selected from APPHAPROXY)
+config APPHAPROXY_DEPENDENCIES
+	bool
+	default y
+	# C library
+	select LIBMUSL
+	# Boot, debug, alloc
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	# Linux ABI shim
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	# Process / signal — HAProxy installs signal handlers (SIGTERM, SIGUSR1, etc.)
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	# NO multithreading — HAProxy compiled with USE_THREAD=0 (single-process mode)
+	# Time — timeouts, health checks, scheduling
+	select LIBPOSIX_TIME
+	# Memory — HAProxy pool allocator + mmap
+	select LIBUKMMAP
+	# Filesystem — /etc/haproxy.cfg config file, pid file
+	# Use ramfs (HAProxy only needs config files, not serving static content)
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBUKCPIO
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	# Console
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	# poll — HAProxy event backend (USE_POLL; epoll unavailable on lwip)
+	select LIBPOSIX_POLL
+	# === Network stack (TCP L4/L7 proxy) ===
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	# uknetdev + virtio-net
+	select LIBUKNETDEV
+	select LIBUKNETDEV_SCRATCH_AREA
+	# Random source
+	select LIBUKRANDOM
+
+config APPHAPROXY
+	bool "HAProxy (L4/L7 proxy, single-process, poll backend)"
+	default y
+	depends on ARCH_X86_64 || ARCH_ARM_64
+	help
+	  HAProxy ~3.0 (LTS) in single-process / poll-backend mode on
+	  Unikraft. Threading disabled (USE_THREAD=0), multi-process
+	  disabled (nbproc 1). OpenSSL / zlib / Lua / PCRE / systemd
+	  are disabled. The daemon runs in foreground (-db flag) as
+	  a single-process L4/L7 TCP/HTTP load balancer and proxy.
+
+if APPHAPROXY
+
+config APPHAPROXY_DEFAULT_ARGS
+	string "Default haproxy arguments (used when -append is not set)"
+	default "haproxy -f /etc/haproxy.cfg -db"
+	help
+	  The port runs haproxy in foreground single-process mode.
+	    -f /etc/haproxy.cfg    configuration file (shipped via ramfs)
+	    -db                    disable background mode (stay in foreground)
+
+	  The haproxy.cfg should contain:
+	    global
+	      nbproc 1
+	    defaults
+	      mode tcp
+
+endif

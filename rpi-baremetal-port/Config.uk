@@ -1,0 +1,353 @@
+### Invisible option for dependencies
+config APPRPIHELLO_DEPENDENCIES
+	bool
+	default y
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	select LIBUKALLOCBBUDDY
+	# Check timer interrupts (generic timer → GIC) with timed waits
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+	select LIBUKPM
+
+config APPRPIHELLO
+	bool "rpihello"
+	default y
+	depends on ARCH_ARM_64
+	help
+	  Minimal-boot check for Raspberry Pi bare metal. Prints a greeting and
+	  the execution environment (EL, MIDR, timer frequency) to serial, and performs a 1-second timed wait
+	  3 times to confirm that timer interrupts arrive.
+
+config APPRPIHELLO_REBOOT
+	bool "Reboot when done"
+	default n
+	depends on APPRPIHELLO
+	help
+	  When finished, reboot via PSCI. So that when the real hardware is booted once
+	  with tryboot, it returns to the original Linux without human intervention.
+
+config APPRPIHELLO_SMP
+	bool "Bring up the other CPUs"
+	default n
+	depends on APPRPIHELLO && HAVE_SMP
+	select LIBUKLCPU
+	help
+	  Wake the second and subsequent cores with PSCI CPU_ON, and have each run one function
+	  that writes its MPIDR. If replies come from all CONFIG_UKPLAT_CPU_MAXCOUNT cores,
+	  print SMP: OK.
+
+config APPRPIHELLO_PARWORK
+	bool "Split a fixed CPU-bound workload across the CPUs"
+	default n
+	depends on APPRPIHELLO_SMP
+	help
+	  Perform a fixed amount of work, 4 units (parwork.h, iterating xorshift64*), either on 1 core
+	  sequentially, or on 4 cores with 1 unit each concurrently. If all results match the expected values,
+	  PARWORK: OK. If not, halt without rebooting.
+
+config APPRPIHELLO_PARWORK_CORES
+	int "Cores to use (1 or 4)"
+	default 4
+	range 1 4
+	depends on APPRPIHELLO_PARWORK
+
+config APPRPIHELLO_PARWORK_MITERS
+	int "Iterations per unit, in millions"
+	default 10000
+	depends on APPRPIHELLO_PARWORK
+	help
+	  10000 (10^10 iterations) takes about 29.6 s on 1 core of Linux on the Pi 5.
+
+config APPRPIHELLO_PARWORK_EXPECT
+	hex "Expected result of one unit"
+	default 0x076d3042f0aa25ac
+	depends on APPRPIHELLO_PARWORK
+	help
+	  The value of parwork_unit(1, MITERS * 10^6). The default is the value for 10^10 iterations,
+	  obtained on Linux on the Pi 5 (parwork-native.c).
+
+config APPRPIHELLO_PARWORK_SLICES
+	bool "Time each unit in 1000 slices and count its cycles"
+	default n
+	depends on APPRPIHELLO_PARWORK && APPRPIHELLO_RESULT
+	help
+	  The same computation, timed in 1000 slices with the counter, and with the PMU cycle
+	  counter of the core over the whole unit. Slices more than 0.5% longer than the shortest
+	  one are recorded, to see where and how a unit gets longer by multiples of 23.67 ms
+	  (ARM_NATIVE_BENCHMARK §4.4).
+
+config APPRPIHELLO_GAPS
+	bool "Find the moments when the cores stop running our code"
+	default n
+	depends on APPRPIHELLO_SMP
+	help
+	  All cores spin on the generic timer counter at the same time and record every jump
+	  longer than APPRPIHELLO_GAPS_US (gaps.h): interrupts, exceptions to EL2/EL3, or the
+	  core being held by something else. The Linux version is gaps-native.c.
+
+config APPRPIHELLO_GAPS_SECONDS
+	int "Seconds to spin"
+	default 30
+	depends on APPRPIHELLO_GAPS
+
+config APPRPIHELLO_GAPS_US
+	int "Threshold in microseconds"
+	default 100
+	depends on APPRPIHELLO_GAPS
+
+config APPRPIHELLO_MEMTEST
+	bool "Allocate and check RAM beyond 4 GiB"
+	default n
+	depends on APPRPIHELLO
+	help
+	  Allocate 256 MiB chunks up to the target amount (as many as possible), write all of them and read back. If the total is
+	  at least 4 GiB, at least one chunk is above 4 GiB, no chunk is in 3-4 GiB,
+	  and the read-back matches, MEMTEST: OK. Otherwise, halt without rebooting.
+
+config APPRPIHELLO_MEMTEST_MB
+	int "Target amount in MiB"
+	default 6144
+	depends on APPRPIHELLO_MEMTEST
+
+config APPRPIHELLO_MEMTEST_WRITE
+	bool "Write and read back the allocated memory"
+	default y
+	depends on APPRPIHELLO_MEMTEST
+	help
+	  If set to n, only allocation is checked (for diagnosing whether writing is the cause).
+
+config APPRPIHELLO_MEMTEST_REPORT_DELAY
+	bool "Report the count above 4 GiB as a delay before rebooting"
+	default n
+	depends on APPRPIHELLO_MEMTEST
+	help
+	  For diagnosis when there is no UART. Waits (number of chunks above 4 GiB) × 20 s, then
+	  reboots (does not halt even if the count is short). Halts only when the contents are wrong or a chunk in 3-4 GiB
+	  exists.
+
+config APPRPIHELLO_BENCH
+	bool "Run the small benchmarks for the 3-way comparison"
+	default n
+	depends on APPRPIHELLO
+	help
+	  Measures the actual CPU frequency (PMU), CPU-only computation (1 unit of parwork),
+	  STREAM-like memory bandwidth, and pointer-chasing read latency
+	  (bench.h). Uses the same functions as the Linux native version (bench-native.c).
+
+config APPRPIHELLO_BENCH_PW_MITERS
+	int "parwork iterations, in millions"
+	default 2000
+	depends on APPRPIHELLO_BENCH
+
+config APPRPIHELLO_BENCH_SWEEP
+	bool "Measure latency and bandwidth by working-set size instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, run bench_sweep() (bench.h): random-cycle read latency
+	  and read, write and copy bandwidth for working sets from 16 KiB to 64 MiB, to see at
+	  which cache level bare metal and KVM differ (ARM_NATIVE_BENCHMARK §4.4).
+
+config APPRPIHELLO_BENCH_WRPMU
+	bool "Count cache and bus events during the write kernel instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, run the write kernel of bench_sweep() alone for
+	  working sets in L2, L3 and DRAM, and count L1D, L2, L3 and bus events with the PMU
+	  (per 1000 cache lines written), to see where bare-metal writes are held up
+	  (ARM_NATIVE_BENCHMARK §4.4).
+
+config APPRPIHELLO_BENCH_WRPLACE
+	bool "Measure write bandwidth by physical placement instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, write 16 KiB chunks contiguously, in shuffled
+	  order, and scattered over a 1 GiB span with the same kernel (bench_write_chunks in
+	  bench.h), for working sets of 32 KiB, 384 KiB and 32 MiB. Compared with
+	  "bench-native wrplace" (ARM_NATIVE_BENCHMARK §4.4).
+
+config APPRPIHELLO_BENCH_DRAMBIT
+	bool "Measure which physical address bits make DRAM faster instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, write and read the same 32 MiB of virtual memory
+	  with its 16 KiB chunks at different physical addresses: one address bit alternating,
+	  and in turn from several 1 GiB regions (include/remap.h, ARM_NATIVE_BENCHMARK §4.10).
+
+config APPRPIHELLO_BENCH_DRAMPAT
+	bool "Measure DRAM address pairs and page placements instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, time pairs of addresses that differ in chosen bits
+	  (like tools/dramwr/drambank.c), and write and read 32 MiB at page placements that use
+	  different numbers of banks (ARM_NATIVE_BENCHMARK §4.10).
+
+config APPRPIHELLO_BENCH_DRAMMIX
+	bool "With DRAMPAT, measure how rows are mixed and random page orders instead"
+	default n
+	depends on APPRPIHELLO_BENCH_DRAMPAT
+	help
+	  Replaces the DRAMPAT list: 4 KiB bursts through rows of one bank or of several banks,
+	  the size of what is cleaned at a time, and random page orders. Also reads temperature
+	  and the ARM clock from the firmware (read only, mboxclk.c).
+
+config APPRPIHELLO_BENCH_DRAMTIME
+	bool "With DRAMMIX, repeat one measurement for about 3 minutes instead"
+	default n
+	depends on APPRPIHELLO_BENCH_DRAMMIX
+	help
+	  Every 8 s from boot: write and read of contiguous pages, a loop without memory, temperature, and the
+	  ARM, core and SDRAM clocks measured by the firmware (read only). Looks for steps with time.
+
+config APPRPIHELLO_TICK_HZ
+	int "Periodic do-nothing interrupts per second during WRPLACE or PWSTEPS (0 = none)"
+	default 0
+	depends on (APPRPIHELLO_BENCH_WRPLACE || APPRPIHELLO_BENCH_PWSTEPS) && KVM_VMM_RPI
+	help
+	  include/tick.h. Bare metal takes no interrupts during a measurement, while Linux and
+	  KVM take timer interrupts all the time. Arms the EL1 physical timer to interrupt this
+	  many times a second, with a handler that only re-arms it.
+
+config APPRPIHELLO_REMAP
+	int "Map the WRPLACE span again: 0 = no, 2 = 2 MiB blocks, 3 = 4 KiB pages, 4 = 4 KiB contiguous"
+	default 0
+	range 0 4
+	depends on APPRPIHELLO_BENCH_WRPLACE
+	help
+	  include/remap.h. RAM above 4 GiB is mapped with 1 GiB blocks on bare metal; Linux and
+	  KVM's stage 2 use 16 KiB pages. Replaces the 1 GiB blocks of the span with smaller units
+	  before measuring. Works wherever the span is in a 1 GiB block of the identity map (also
+	  QEMU virt with -m 3G, where RAM from 2 GiB is mapped with 1 GiB blocks).
+
+config APPRPIHELLO_BENCH_WSTHR
+	bool "Find when the core switches to write streaming instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, write runs of 1 to 4096 whole lines over regions
+	  of 256 KiB to 1 MiB, with a partial store or a load between runs, to find after how
+	  many whole-line writes and from which region size the core switches to write
+	  streaming, and what takes it out again (ARM_NATIVE_BENCHMARK §4.4).
+
+config APPRPIHELLO_BENCH_PWSTEPS
+	bool "Time the same parwork unit many times in a row instead"
+	default n
+	depends on APPRPIHELLO_BENCH
+	help
+	  Instead of the usual measurements, run a quarter-second parwork unit 24 times in a row on
+	  the boot core, then 24 times with the instruction cache invalidated before each, timing
+	  every unit, to see what decides its speed step (ARM_NATIVE_BENCHMARK §4.4).
+
+config APPRPIHELLO_PWSTEPS_KICK
+	int "PWSTEPS: run the unit in slices with an operation between them (0 = no slices)"
+	default 0
+	range 0 13
+	depends on APPRPIHELLO_BENCH_PWSTEPS
+	help
+	  To find which part of an interrupt removes the speed steps (ARM_NATIVE_BENCHMARK §4.11):
+	  250 slices with 1 nothing, 2 DSB SY, 3 ERET to the next instruction, 4 SEVL + WFE,
+	  5 a burst of unrelated branchy code, 6 SEVL alone, 8 SVC #0 to a vector table that only
+	  returns, between them; 7 no slices, one SEVL + WFE before each unit; 9 TLBI VMALLE1, 10 IC IALLU,
+	  11 CLREX, 12 SMC #0 (PSCI_VERSION), 13 SCTLR_EL1 written back + ISB (2026-11-04).
+
+config APPRPIHELLO_RPISD
+	bool "Read-only block device for the Pi 5 SD card (ukblkdev), with a test"
+	default n
+	depends on APPRPIHELLO && KVM_VMM_RPI
+	select LIBUKBLKDEV
+	help
+	  rpisd.c registers the SD card with ukblkdev, read only (O_RDONLY; writes fail with -EROFS and no command that
+	  writes to the card exists in the driver): 4-bit bus at 25 MHz, CMD18 reads by ADMA2 into a bounce buffer.
+	  rpisd-test.c reads through the block device API and leaves CRC32 values for sdprobe-check.sh.
+
+config RPISD_PIO
+	bool "Read by PIO (CMD17) instead of ADMA2"
+	default n
+	depends on APPRPIHELLO_RPISD
+
+config RPISD_DMA_OFFSET
+	hex "Address offset of memory as seen by the SD controller's DMA"
+	default 0x0
+	depends on APPRPIHELLO_RPISD
+
+config APPRPIHELLO_SDPROBE
+	bool "Read the Pi 5 SD card (read only)"
+	default n
+	depends on APPRPIHELLO
+	help
+	  First step of an SD card driver (sdprobe.c). Copies the SD controller registers as the firmware
+	  leaves them, identifies the card, and reads sectors with CMD17 only (no command that writes to the
+	  card). Leaves CRC32 of the MBR and of the first sectors of the partitions in the result table, to be
+	  compared with what Linux reads (sdprobe-check.sh).
+
+config APPRPIHELLO_RP1PROBE
+	bool "Probe the Pi 5 RP1 (Ethernet) through the PCIe window"
+	default n
+	depends on APPRPIHELLO
+	help
+	  Check of network support (P4) (rp1probe.c). Use with pciex4_reset=0 added to
+	  tryboot.txt. It not only reads but also writes:
+	  1. Read the state and windows of the PCIe RC (0x1000120000), and through the firmware window
+	     (0x1c00000000) read the RP1 chip id and the GEM module id
+	  2. Copy RP1 registers to RAM (read with pi-dump.py and compare with the values under Linux
+	     (tools/rp1dump.py))
+	  3. Turn on the Ethernet clock, clear the output disable of the GPIO 32 pad, release the PHY
+	     reset, find the PHY via MDIO, restart auto-negotiation and wait for link
+	  4. Shift the RC inbound window to start at PCIe 0x10_0000_0000, send a
+	     DHCPDISCOVER with GEM and wait for an OFFER
+	  Results are left at the top of RAM (include/ukresult.h). RP1 is read only
+	  when the link is up (a read with no response gets 0xdeaddead from the RC and did not
+	  cause an exception).
+
+config APPRPIHELLO_MBOXCLK
+	bool "Read the Pi 5 clocks, voltages and temperature through the VideoCore mailbox (read only)"
+	default n
+	depends on APPRPIHELLO
+	help
+	  mboxclk.c. Diagnosis of bare metal being slower than KVM. Reads the clocks left by the firmware
+	  (ARM, core, SDRAM, etc.; set and measured values), voltages and temperature,
+	  and leaves them at the top of RAM (include/ukresult.h). The values under Linux are
+	  read with tools/mboxclk-linux.py using the same tags, for comparison.
+
+config APPRPIHELLO_MBOX_ARMMAX
+	bool "Ask the firmware for the maximum ARM clock before the measurements"
+	default n
+	depends on APPRPIHELLO && KVM_VMM_RPI
+	help
+	  mboxclk.c. Before the benchmarks, send SET_CLOCK_RATE for the ARM clock at its maximum,
+	  as Linux's cpufreq does under the performance governor. On bare metal nobody does,
+	  and the firmware's set rate stays at 1.5 GHz although the measured rate is 2.4 GHz
+	  (ARM_NATIVE_BENCHMARK §4.4). Checks whether that changes the speed.
+
+config APPRPIHELLO_RESULT
+	bool "Leave the results in RAM for Linux to read after the reboot"
+	default n
+	depends on APPRPIHELLO_BENCH || APPRPIHELLO_PARWORK || APPRPIHELLO_GAPS
+	help
+	  Leaves results at the top of RAM (UKRESULT_ADDR in include/ukresult.h),
+	  read from Linux with pi-result.py after reboot. Real hardware only (pi5
+	  excludes this address from Linux with mem=8176M). On virtual machines
+	  it is outside guest RAM, so do not enable it.
+
+config RPI_HEAPSPREAD
+	bool "Spread the default heap over the 1 GiB regions of the Pi 5 DRAM"
+	default n
+	help
+	  ../rpi-baremetal-port/heapspread.c, ARM_NATIVE_BENCHMARK §4.10. Heap addresses stop
+	  being physical addresses.
+
+config RPI_HEAPSPREAD_MB
+	int "MiB taken from each region"
+	default 64
+	depends on RPI_HEAPSPREAD
+
+config RPI_HEAPSPREAD_CHUNK_KB
+	int "Interleaving unit in KiB (64 uses the contiguous bit)"
+	default 64
+	depends on RPI_HEAPSPREAD

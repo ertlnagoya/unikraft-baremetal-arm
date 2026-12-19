@@ -1,0 +1,77 @@
+# rpi-nginx-port/libnginx: the configuration of the KVM version of nginx-port with the selects of virtio-net, virtio-pci and
+# initrd (-initrd) removed (bare-metal rpi has no PCI, and the configuration is passed in the embedded initrd).
+# The network driver and initrd format are chosen in the defconfig. Otherwise the same as nginx-port
+### Invisible option for dependencies (selected from APPNGINX)
+config APPNGINX_DEPENDENCIES
+	bool
+	default y
+	# C library
+	select LIBMUSL
+	# Boot, debug, alloc
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	select LIBUKALLOCBBUDDY
+	# Linux ABI shim
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	# Process / signal — Nginx installs many handlers
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBPOSIX_PROCESS_MULTITHREADING
+	# Threads + futex (Nginx threadpool optional, but pthread always linked)
+	select LIBPOSIX_FUTEX
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+	# Time
+	select LIBPOSIX_TIME
+	# Memory — Nginx pool allocator + mmap of shared zones (will be no-op)
+	select LIBUKMMAP
+	# Filesystem — access log, error log, config file, html root.
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBUKCPIO
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	# Console
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	# poll — Nginx event backend (force poll since lwip has no epoll)
+	select LIBPOSIX_POLL
+	# === Network stack ===
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	select LIBUKNETDEV
+	select LIBUKNETDEV_SCRATCH_AREA
+	# Random source
+	select LIBUKRANDOM
+
+config APPNGINX
+	bool "Nginx (HTTP-only, single-process, poll backend)"
+	default y
+	depends on ARCH_X86_64 || ARCH_ARM_64
+	help
+	  Nginx 1.28.3 in HTTP-only / single-worker / poll-backend mode on
+	  Unikraft. PCRE / OpenSSL / zlib / mail /
+	  stream are disabled. master process is bypassed by forcing direct
+	  worker execution.
+
+if APPNGINX
+
+config APPNGINX_DEFAULT_ARGS
+	string "Default nginx arguments (used when -append is not set)"
+	default "nginx"
+	help
+	  The port runs nginx in non-daemon, single-worker mode.
+	  `daemon off;`, `master_process off;`, `worker_processes 1` are set
+	  inside nginx.conf (shipped via initrd cpio).
+
+	  -g "..." style global directives cannot be passed via QEMU -append:
+	  the Unikraft argv parser splits on whitespace and does not honor
+	  shell quoting, so directives end up as separate argv slots.
+
+endif

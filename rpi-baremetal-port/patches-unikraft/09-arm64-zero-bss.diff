@@ -1,0 +1,29 @@
+diff --git a/plat/kvm/arm/entry64.S b/plat/kvm/arm/entry64.S
+index 27ac13b..3be6823 100644
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -134,6 +134,24 @@ ENTRY(_libkvmplat_entry)
+ #if CONFIG_KVM_DEBUG_RESET_AT == 21
+ 	psci_reset_smc
+ #endif
++
++	/* Zero the BSS. The Linux boot protocol leaves this to the kernel
++	 * and only hypervisors happen to hand out zeroed memory: on bare
++	 * metal the BSS holds whatever was in RAM, and C code that runs
++	 * before any explicit init (e.g., the cached pointer of
++	 * ukplat_bootinfo_get(), used by the relocator) reads it as is.
++	 * Both ends are page-aligned (common.lds.h); the MMU may still be
++	 * off, so use aligned 16-byte stores only. This also clears the
++	 * boot stack, which is in the BSS and not in use yet.
++	 */
++	ur_addr	x0, __bss_start
++	ur_addr	x1, _end
++2:
++	cmp	x0, x1
++	b.hs	3f
++	stp	xzr, xzr, [x0], #16
++	b	2b
++3:
+ 	/* Set the boot stack.Invalidate the corresponding cache lines to
+ 	 * avoid stale cache contents shadowing our changes once the MMU
+ 	 * and D-cache are enabled.

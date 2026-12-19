@@ -1,0 +1,479 @@
+diff --git a/lib/9pfs/9pfs_vfsops.c b/lib/9pfs/9pfs_vfsops.c
+index ed7133b..6aba6b9 100644
+--- a/lib/9pfs/9pfs_vfsops.c
++++ b/lib/9pfs/9pfs_vfsops.c
+@@ -60,7 +60,10 @@ struct vfsops uk_9pfs_vfsops = {
+ 	.vfs_sync	= uk_9pfs_sync,
+ 	.vfs_vget	= uk_9pfs_vget,
+ 	.vfs_statfs	= uk_9pfs_statfs,
+-	.vfs_vnops	= &uk_9pfs_vnops
++	.vfs_vnops	= &uk_9pfs_vnops,
++#if CONFIG_LIB9PFS_DENTRY_CACHE
++	.vfs_flags	= VFSOPS_DENTRY_CACHE,
++#endif
+ };
+ 
+ static struct vfscore_fs_type uk_9pfs_fs = {
+diff --git a/lib/9pfs/Config.uk b/lib/9pfs/Config.uk
+index d404179..b7ecbb5 100644
+--- a/lib/9pfs/Config.uk
++++ b/lib/9pfs/Config.uk
+@@ -5,6 +5,18 @@ config LIB9PFS
+ 	depends on LIBUK9P
+ 	help
+ 		Enable support for the 9P filesystem.
++
++config LIB9PFS_DENTRY_CACHE
++	bool "Let vfscore cache unused dentries of 9pfs"
++	default n
++	depends on LIB9PFS
++	help
++		Lets vfscore keep unused 9pfs dentries (LIBVFSCORE_DENTRY_CACHE),
++		so a path looked up again is not walked on the host again (on
++		QEMU/KVM a stat goes from three round trips to one). A cached
++		dentry keeps its 9p fid and is not looked up again: a share
++		changed on the host shows through it only when the server
++		resolves fids by path, as QEMU's local backend does.
+ 		The following mount options are supported:
+ 		version={"9P2000.u"|"9P2000.L"}
+ 			9P protocol version (case sensitive).
+diff --git a/lib/devfs/devfs_vnops.c b/lib/devfs/devfs_vnops.c
+index b5bf436..4af60a3 100644
+--- a/lib/devfs/devfs_vnops.c
++++ b/lib/devfs/devfs_vnops.c
+@@ -289,6 +289,7 @@ struct vfsops devfs_vfsops = {
+ 	devfs_vget,		/* vget */
+ 	devfs_statfs,		/* statfs */
+ 	&devfs_vnops,		/* vnops */
++	VFSOPS_DENTRY_CACHE,	/* only changed through vfscore */
+ };
+ 
+ static struct vfscore_fs_type fs_devfs = {
+diff --git a/lib/ramfs/ramfs_vfsops.c b/lib/ramfs/ramfs_vfsops.c
+index 6ac9b4e..769074e 100644
+--- a/lib/ramfs/ramfs_vfsops.c
++++ b/lib/ramfs/ramfs_vfsops.c
+@@ -64,6 +64,7 @@ struct vfsops ramfs_vfsops = {
+ 		ramfs_vget,        /* vget */
+ 		ramfs_statfs,      /* statfs */
+ 		&ramfs_vnops,      /* vnops */
++		VFSOPS_DENTRY_CACHE, /* only changed through vfscore */
+ };
+ 
+ static struct vfscore_fs_type fs_ramfs = {
+diff --git a/lib/vfscore/Config.uk b/lib/vfscore/Config.uk
+index 4ac22ee..82eb031 100644
+--- a/lib/vfscore/Config.uk
++++ b/lib/vfscore/Config.uk
+@@ -19,6 +19,20 @@ menuconfig LIBVFSCORE
+ 		in a future version. Consider migrating workloads to posix-vfs.
+ 
+ if LIBVFSCORE
++config LIBVFSCORE_DENTRY_CACHE
++	int "Unused dentries to keep cached"
++	default 64
++	help
++		Number of dentries whose last reference has gone that stay in
++		the dentry hash table (least recently used first out), so that
++		opening or stat'ing the same path again does not walk the path
++		in the file system and allocate its dentries anew. 0 frees a
++		dentry at its last release, as upstream vfscore does (the
++		default was 0 until 2026-11-08). Only file systems that set
++		VFSOPS_DENTRY_CACHE in their vfsops are cached (ramfs, devfs,
++		and 9pfs with LIB9PFS_DENTRY_CACHE): a cached dentry is not
++		checked again against the file system.
++
+ config LIBVFSCORE_NONLARGEFILE
+ 	bool "Non-largefile system calls"
+ 	default y if LIBSYSCALL_SHIM_HANDLER
+diff --git a/lib/vfscore/dentry.c b/lib/vfscore/dentry.c
+index bd97369..d1d4bf4 100644
+--- a/lib/vfscore/dentry.c
++++ b/lib/vfscore/dentry.c
+@@ -44,9 +44,31 @@
+ #define DENTRY_BUCKETS 32
+ 
+ static struct uk_hlist_head dentry_hash_table[DENTRY_BUCKETS];
+-static UK_HLIST_HEAD(fake);
+ static struct uk_mutex dentry_hash_lock = UK_MUTEX_INITIALIZER(dentry_hash_lock);
+ 
++/*
++ * Cache of unused dentries: a dentry whose last reference goes stays in the
++ * hash table, on an LRU list, so that the next lookup of the same path finds
++ * it (and its parents) without walking the path in the file system again.
++ * At most CONFIG_LIBVFSCORE_DENTRY_CACHE dentries are kept; 0 frees a dentry
++ * at its last drele, as before. Protected by dentry_hash_lock.
++ */
++#ifndef CONFIG_LIBVFSCORE_DENTRY_CACHE
++#define CONFIG_LIBVFSCORE_DENTRY_CACHE 0
++#endif
++#if CONFIG_LIBVFSCORE_DENTRY_CACHE > 0
++static UK_LIST_HEAD(dentry_lru);
++static int dentry_lru_len;
++
++/* Take dp off the cache; called with dentry_hash_lock held */
++static void dentry_uncache(struct dentry *dp)
++{
++	uk_list_del(&dp->d_lru_link);
++	dp->d_flags &= ~DF_CACHED;
++	dentry_lru_len--;
++}
++#endif
++
+ /*
+  * Get the hash value from the mount point and path name.
+  * XXX: replace with a better hash for 64-bit pointers.
+@@ -116,6 +138,10 @@ dentry_lookup(struct mount *mp, char *path)
+ 	uk_mutex_lock(&dentry_hash_lock);
+ 	uk_hlist_for_each_entry(dp, &dentry_hash_table[dentry_hash(mp, path)], d_link) {
+ 		if (dp->d_mount == mp && !strncmp(dp->d_path, path, PATH_MAX)) {
++#if CONFIG_LIBVFSCORE_DENTRY_CACHE > 0
++			if (dp->d_flags & DF_CACHED)
++				dentry_uncache(dp);
++#endif
+ 			dp->d_refcnt++;
+ 			uk_mutex_unlock(&dentry_hash_lock);
+ 			return dp;
+@@ -125,6 +151,12 @@ dentry_lookup(struct mount *mp, char *path)
+ 	return NULL;                /* not found */
+ }
+ 
++/*
++ * Take every dentry below dp off the hash table, not only its children: after
++ * a rename their paths are stale, and a dentry still in use two levels down
++ * would otherwise be found under its old path. Called with dentry_hash_lock
++ * held; sys_rename has taken the unused dentries below dp off the cache first.
++ */
+ static void dentry_children_remove(struct dentry *dp)
+ {
+ 	struct dentry *entry = NULL;
+@@ -133,7 +165,11 @@ static void dentry_children_remove(struct dentry *dp)
+ 	uk_list_for_each_entry(entry, &dp->d_child_list, d_child_link) {
+ 		UK_ASSERT(entry);
+ 		UK_ASSERT(entry->d_refcnt > 0);
+-		uk_hlist_del(&entry->d_link);
++		if (!(entry->d_flags & DF_UNHASHED)) {
++			uk_hlist_del(&entry->d_link);
++			entry->d_flags |= DF_UNHASHED;
++		}
++		dentry_children_remove(entry);
+ 	}
+ 	uk_mutex_unlock(&dp->d_lock);
+ 
+@@ -171,7 +207,9 @@ dentry_move(struct dentry *dp, struct dentry *parent_dp, char *path)
+ 	// Remove all dp's child dentries from the hashtable.
+ 	dentry_children_remove(dp);
+ 	// Remove dp with outdated hash info from the hashtable.
+-	uk_hlist_del(&dp->d_link);
++	if (!(dp->d_flags & DF_UNHASHED))
++		uk_hlist_del(&dp->d_link);
++	dp->d_flags &= ~DF_UNHASHED;
+ 	// Update dp.
+ 	dp->d_path = new_path;
+ 
+@@ -193,9 +231,10 @@ void
+ dentry_remove(struct dentry *dp)
+ {
+ 	uk_mutex_lock(&dentry_hash_lock);
+-	uk_hlist_del(&dp->d_link);
+-	/* put it on a fake list for drele() to work*/
+-	uk_hlist_add_head(&dp->d_link, &fake);
++	if (!(dp->d_flags & DF_UNHASHED)) {
++		uk_hlist_del(&dp->d_link);
++		dp->d_flags |= DF_UNHASHED;
++	}
+ 	uk_mutex_unlock(&dentry_hash_lock);
+ }
+ 
+@@ -210,8 +249,39 @@ dref(struct dentry *dp)
+ 	uk_mutex_unlock(&dentry_hash_lock);
+ }
+ 
+-void
+-drele(struct dentry *dp)
++/*
++ * Free dp, already off the hash table and the vnode's names, with
++ * dentry_hash_lock not held. Returns its parent, whose reference the caller
++ * has to drop.
++ */
++static struct dentry *
++dentry_destroy(struct dentry *dp)
++{
++	struct dentry *parent = dp->d_parent;
++
++	if (parent) {
++		uk_mutex_lock(&parent->d_lock);
++		// Remove dp from its parent's children list.
++		uk_list_del(&dp->d_child_link);
++		uk_mutex_unlock(&parent->d_lock);
++	}
++
++	vrele(dp->d_vnode);
++
++	free(dp->d_path);
++	free(dp);
++	return parent;
++}
++
++/*
++ * Drop one reference of dp. When it was the last, dp goes to the cache of
++ * unused dentries, or is freed; either way at most one dentry is freed (dp, or
++ * the oldest unused one that dp pushes out of the cache), and its parent is
++ * returned for the caller to release next. This keeps the release of a long
++ * chain of parents a loop instead of a recursion.
++ */
++static struct dentry *
++drele_one(struct dentry *dp)
+ {
+ 	UK_ASSERT(dp);
+ 	UK_ASSERT(dp->d_refcnt > 0);
+@@ -219,26 +289,142 @@ drele(struct dentry *dp)
+ 	uk_mutex_lock(&dentry_hash_lock);
+ 	if (--dp->d_refcnt) {
+ 		uk_mutex_unlock(&dentry_hash_lock);
+-		return;
++		return NULL;
+ 	}
+-	uk_hlist_del(&dp->d_link);
++#if CONFIG_LIBVFSCORE_DENTRY_CACHE > 0
++	/* A dentry without a parent is the root of a mount: it is released
++	 * when the mount goes away (vfscore_release_mp_dentries), and must not
++	 * outlive the mount on the list. Only file systems that ask for it
++	 * (VFSOPS_DENTRY_CACHE) are cached: a cached dentry is not checked
++	 * again against the file system.
++	 */
++	if (!(dp->d_flags & DF_UNHASHED) && dp->d_parent &&
++	    (dp->d_mount->m_op->vfs_flags & VFSOPS_DENTRY_CACHE)) {
++		uk_list_add_tail(&dp->d_lru_link, &dentry_lru);
++		dp->d_flags |= DF_CACHED;
++		if (++dentry_lru_len <= CONFIG_LIBVFSCORE_DENTRY_CACHE) {
++			uk_mutex_unlock(&dentry_hash_lock);
++			return NULL;
++		}
++		/* The cache is full: free its oldest dentry instead */
++		dp = uk_list_first_entry(&dentry_lru, struct dentry,
++					 d_lru_link);
++		dentry_uncache(dp);
++	}
++#endif
++	if (!(dp->d_flags & DF_UNHASHED))
++		uk_hlist_del(&dp->d_link);
+ 	vn_del_name(dp->d_vnode, dp);
+ 
+ 	uk_mutex_unlock(&dentry_hash_lock);
+ 
+-	if (dp->d_parent) {
+-		uk_mutex_lock(&dp->d_parent->d_lock);
+-		// Remove dp from its parent's children list.
+-		uk_list_del(&dp->d_child_link);
+-		uk_mutex_unlock(&dp->d_parent->d_lock);
++	return dentry_destroy(dp);
++}
+ 
+-		drele(dp->d_parent);
++void
++drele(struct dentry *dp)
++{
++	UK_ASSERT(dp);
++	while (dp)
++		dp = drele_one(dp);
++}
++
++/*
++ * Free every unused dentry; before an unmount (cached dentries hold
++ * references to the mount's root and vnodes).
++ */
++void
++dentry_cache_purge(void)
++{
++#if CONFIG_LIBVFSCORE_DENTRY_CACHE > 0
++	struct dentry *dp;
++
++	for (;;) {
++		uk_mutex_lock(&dentry_hash_lock);
++		if (uk_list_empty(&dentry_lru)) {
++			uk_mutex_unlock(&dentry_hash_lock);
++			break;
++		}
++		dp = uk_list_first_entry(&dentry_lru, struct dentry,
++					 d_lru_link);
++		dentry_uncache(dp);
++		uk_hlist_del(&dp->d_link);
++		vn_del_name(dp->d_vnode, dp);
++		uk_mutex_unlock(&dentry_hash_lock);
++
++		/* the parent may go to the cache; the loop frees it then */
++		dp = dentry_destroy(dp);
++		if (dp)
++			drele(dp);
+ 	}
++#endif
++}
+ 
+-	vrele(dp->d_vnode);
++/* Whether anc is a proper ancestor of dp; called with dentry_hash_lock held */
++static int __maybe_unused
++dentry_is_below(struct dentry *dp, struct dentry *anc)
++{
++	for (dp = dp->d_parent; dp; dp = dp->d_parent) {
++		if (dp == anc)
++			return 1;
++	}
++	return 0;
++}
+ 
+-	free(dp->d_path);
+-	free(dp);
++/*
++ * Free the unused dentries below dp; before dp is renamed, as their paths go
++ * stale (dentry_move() handles the dentries in use)
++ */
++void
++dentry_cache_purge_below(struct dentry *dp __maybe_unused)
++{
++#if CONFIG_LIBVFSCORE_DENTRY_CACHE > 0
++	struct dentry *entry, *found;
++
++	for (;;) {
++		found = NULL;
++		uk_mutex_lock(&dentry_hash_lock);
++		uk_list_for_each_entry(entry, &dentry_lru, d_lru_link) {
++			if (dentry_is_below(entry, dp)) {
++				found = entry;
++				break;
++			}
++		}
++		if (!found) {
++			uk_mutex_unlock(&dentry_hash_lock);
++			break;
++		}
++		dentry_uncache(found);
++		uk_hlist_del(&found->d_link);
++		vn_del_name(found->d_vnode, found);
++		uk_mutex_unlock(&dentry_hash_lock);
++
++		/* the parent, also below dp, may go to the cache: the loop
++		 * frees it then
++		 */
++		found = dentry_destroy(found);
++		if (found)
++			drele(found);
++	}
++#endif
++}
++
++/* Number of unused dentries of mp on the cache (for an assertion in umount2) */
++int
++dentry_cache_count(struct mount *mp __maybe_unused)
++{
++	int n = 0;
++#if CONFIG_LIBVFSCORE_DENTRY_CACHE > 0
++	struct dentry *dp;
++
++	uk_mutex_lock(&dentry_hash_lock);
++	uk_list_for_each_entry(dp, &dentry_lru, d_lru_link) {
++		if (dp->d_mount == mp)
++			n++;
++	}
++	uk_mutex_unlock(&dentry_hash_lock);
++#endif
++	return n;
+ }
+ 
+ void
+diff --git a/lib/vfscore/include/vfscore/dentry.h b/lib/vfscore/include/vfscore/dentry.h
+index 46444aa..1700bda 100644
+--- a/lib/vfscore/include/vfscore/dentry.h
++++ b/lib/vfscore/include/vfscore/dentry.h
+@@ -50,13 +50,22 @@ struct dentry {
+ 	struct uk_mutex	d_lock;
+ 	struct uk_list_head d_child_list;
+ 	struct uk_list_head d_child_link;
++	struct uk_list_head d_lru_link;	/* link for the cache of unused dentries */
++	int		d_flags;
+ };
+ 
++/* d_flags */
++#define DF_UNHASHED	0x1	/* removed from the hash table: freed, not cached, at its last drele */
++#define DF_CACHED	0x2	/* on the cache of unused dentries (d_refcnt 0) */
++
+ struct dentry *dentry_alloc(struct dentry *parent_dp, struct vnode *vp, const char *path);
+ struct dentry *dentry_lookup(struct mount *mp, char *path);
+ int dentry_move(struct dentry *dp, struct dentry *parent_dp, char *path);
+ void dentry_remove(struct dentry *dp);
+ void dref(struct dentry *dp);
+ void drele(struct dentry *dp);
++void dentry_cache_purge(void);
++void dentry_cache_purge_below(struct dentry *dp);
++int dentry_cache_count(struct mount *mp);
+ 
+ #endif /* _OSV_DENTRY_H */
+diff --git a/lib/vfscore/include/vfscore/mount.h b/lib/vfscore/include/vfscore/mount.h
+index 1bedf17..b38c04f 100644
+--- a/lib/vfscore/include/vfscore/mount.h
++++ b/lib/vfscore/include/vfscore/mount.h
+@@ -153,8 +153,15 @@ struct vfsops {
+ 	int (*vfs_vget)		(struct mount *, struct vnode *);
+ 	int (*vfs_statfs)	(struct mount *, struct statfs *);
+ 	struct vnops	*vfs_vnops;
++	unsigned int	vfs_flags;	/* VFSOPS_* */
+ };
+ 
++/*
++ * vfs_flags: the file system's contents change only through vfscore, so
++ * vfscore may keep its unused dentries cached (LIBVFSCORE_DENTRY_CACHE)
++ */
++#define VFSOPS_DENTRY_CACHE	0x1
++
+ typedef int (*vfsop_mount_t)(struct mount *, const char *, int, const void *);
+ typedef int (*vfsop_umount_t)(struct mount *, int flags);
+ typedef int (*vfsop_sync_t)(struct mount *);
+diff --git a/lib/vfscore/mount.c b/lib/vfscore/mount.c
+index 9ed23a1..edbc7ad 100644
+--- a/lib/vfscore/mount.c
++++ b/lib/vfscore/mount.c
+@@ -275,6 +275,9 @@ UK_SYSCALL_R_DEFINE(int, umount2, const char*, path, int, flags)
+ 
+ 	uk_pr_info("VFS: unmounting %s\n", path);
+ 
++	/* unused dentries hold references to the mount's root and vnodes */
++	dentry_cache_purge();
++
+ 	uk_mutex_lock(&mount_lock);
+ 
+ 	pathlen = strlen(path);
+@@ -305,6 +308,8 @@ found:
+ 
+ 	if ((error = VFS_UNMOUNT(mp, flags)) != 0)
+ 		goto out;
++	/* no unused dentry may outlive its mount on the cache */
++	UK_ASSERT(dentry_cache_count(mp) == 0);
+ 	uk_list_del_init(&mp->mnt_list);
+ 
+ #ifdef HAVE_BUFFERS
+diff --git a/lib/vfscore/syscalls.c b/lib/vfscore/syscalls.c
+index 3ca1b9a..c1a4a52 100644
+--- a/lib/vfscore/syscalls.c
++++ b/lib/vfscore/syscalls.c
+@@ -870,7 +870,20 @@ sys_rename(char *src, char *dest)
+ 	if (error)
+ 		goto err3;
+ 
+-	error = dentry_move(dp1, ddp2, dname);
++	/* the unused dentries below src have stale paths now */
++	dentry_cache_purge_below(dp1);
++	/* a dentry's path is its full path in the file system, not the last
++	 * name: moved to "y", it would not be found again under ".../y", a
++	 * second dentry would be made for the same vnode, and rmdir would
++	 * then see the directory busy
++	 */
++	{
++		char npath[PATH_MAX];
++
++		snprintf(npath, sizeof(npath), "%s/%s",
++			 strcmp(ddp2->d_path, "/") ? ddp2->d_path : "", dname);
++		error = dentry_move(dp1, ddp2, npath);
++	}
+ 
+ 	if (dp2)
+ 		dentry_remove(dp2);

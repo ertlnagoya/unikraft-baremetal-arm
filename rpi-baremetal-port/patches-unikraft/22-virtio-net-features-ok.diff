@@ -1,0 +1,61 @@
+diff --git a/drivers/virtio/net/virtio_net.c b/drivers/virtio/net/virtio_net.c
+index fd9d9b7..9ee629a 100644
+--- a/drivers/virtio/net/virtio_net.c
++++ b/drivers/virtio/net/virtio_net.c
+@@ -1136,8 +1136,14 @@ static int virtio_netdev_feature_negotiate(struct uk_netdev *n,
+ 	}
+ 
+ 	/**
+-	 * Announce our enabled driver features back to the backend device
++	 * Announce our enabled driver features back to the backend device.
++	 * A modern device may refuse FEATURES_OK when the driver accepts a
++	 * feature it did not offer (VIRTIO v1.2 Sect. 3.1.1). For example,
++	 * Apple's Virtualization.framework does not offer
++	 * VIRTIO_NET_F_GUEST_ANNOUNCE, which virtio_netdev_probe() requests
++	 * unconditionally.
+ 	 */
++	vndev->vdev->features &= host_features;
+ 	virtio_feature_set(vndev->vdev);
+ 
+ 	/**
+@@ -1172,6 +1178,40 @@ static int virtio_netdev_feature_negotiate(struct uk_netdev *n,
+ 				 (VIRTIO_CONFIG_STATUS_ACK |
+ 				  VIRTIO_CONFIG_STATUS_DRIVER |
+ 				  VIRTIO_CONFIG_STATUS_FEATURES_OK));
++	if (unlikely(!(virtio_dev_status_get(vndev->vdev) &
++		       VIRTIO_CONFIG_STATUS_FEATURES_OK)) &&
++	    (vndev->vdev->features & ((1ULL << VIRTIO_NET_F_HOST_TSO4) |
++				      (1ULL << VIRTIO_NET_F_HOST_TSO6) |
++				      (1ULL << VIRTIO_NET_F_GSO)))) {
++		/* Apple's Virtualization.framework offers HOST_TSO4/6 but
++		 * refuses FEATURES_OK when the driver accepts them. Start over
++		 * without TCP segmentation offload (VIRTIO v1.2 Sect. 3.1.1).
++		 */
++		uk_pr_warn("%p: Device refused features 0x%"__PRIx64", retrying without TSO\n",
++			   n, vndev->vdev->features);
++		vndev->vdev->features &= ~((1ULL << VIRTIO_NET_F_HOST_TSO4) |
++					   (1ULL << VIRTIO_NET_F_HOST_TSO6) |
++					   (1ULL << VIRTIO_NET_F_GSO));
++		virtio_dev_reset(vndev->vdev);
++		virtio_dev_status_update(vndev->vdev,
++					 VIRTIO_CONFIG_STATUS_ACK |
++					 VIRTIO_CONFIG_STATUS_DRIVER);
++		virtio_feature_set(vndev->vdev);
++		/* Write all bits again: the MMIO transport stores the value
++		 * as is instead of OR-ing it with the current status.
++		 */
++		virtio_dev_status_update(vndev->vdev,
++					 VIRTIO_CONFIG_STATUS_ACK |
++					 VIRTIO_CONFIG_STATUS_DRIVER |
++					 VIRTIO_CONFIG_STATUS_FEATURES_OK);
++	}
++	if (unlikely(!(virtio_dev_status_get(vndev->vdev) &
++		       VIRTIO_CONFIG_STATUS_FEATURES_OK))) {
++		uk_pr_err("%p: Device did not accept the features 0x%"__PRIx64"\n",
++			  n, vndev->vdev->features);
++		rc = -EINVAL;
++		goto err_negotiate_feature;
++	}
+ 
+ 	return 0;
+ 

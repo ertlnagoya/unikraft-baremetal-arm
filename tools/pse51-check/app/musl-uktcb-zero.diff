@@ -1,0 +1,12 @@
+Experiment used for evidence/baremetal-pi5.log (2026-12-17). Not applied to the
+working tree: rpi-baremetal-port/workdir/libs/musl/__uk_init_tls.c is unchanged.
+
+--- a/__uk_init_tls.c
++++ b/__uk_init_tls.c
+@@ int uk_thread_uktcb_init(struct uk_thread *thread, void *tcb)
+ 	uk_pr_debug("%s uk_thread %p, tcb %p\n", __func__, thread, tcb);
+ 
++	memset(td, 0, sizeof(*td));
+ 	td->stack = thread->_mem.stack;
+ 	td->stack_size = __STACK_SIZE;
+ 	td->self = td;

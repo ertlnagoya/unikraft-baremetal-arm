@@ -1,0 +1,52 @@
+lib-lwip: in the TX retry of uknetdev_output(), yield after N consecutive not-ready results (LWIP_UKNETDEV_TX_YIELD, default 0 = no yield)
+(rpi-net-port, 2026-10-25. Selectable only with LWIP_THREADS)
+
+--- a/Config.uk
++++ b/Config.uk
+@@ -71,6 +71,16 @@
+ 		interfaces have to be polled manually (uknetdev_poll()).
+ 
+ if LWIP_UKNETDEV
++config LWIP_UKNETDEV_TX_YIELD
++	int "Yield after this many consecutive TX not-ready results (0 = never)"
++	depends on LWIP_THREADS
++	default 0
++	help
++		uknetdev_output() retries while the device's TX queue is full.
++		With a cooperative scheduler, no other thread runs during this
++		loop, so the RX side can starve. If non-zero, yield the CPU
++		after this many consecutive not-ready results.
++
+ config LWIP_UKNETDEV_POLLONLY
+        depends on LWIP_THREADS
+        bool "Force polling mode (workaround)"
+--- a/uknetdev.c
++++ b/uknetdev.c
+@@ -175,9 +175,27 @@
+ 	nb->len = p->tot_len;
+ 
+ 	/* Transmit packet */
++#if CONFIG_LWIP_UKNETDEV_TX_YIELD
++	{
++		/* Yield every CONFIG_LWIP_UKNETDEV_TX_YIELD consecutive
++		 * not-ready results, so that other threads (e.g., the one
++		 * draining the RX queue) can run under a cooperative
++		 * scheduler while the TX queue is full.
++		 */
++		unsigned int busy = 0;
++
++		do {
++			ret = uk_netdev_tx_one(dev, 0, nb);
++			if (uk_netdev_status_notready(ret) &&
++			    ++busy % CONFIG_LWIP_UKNETDEV_TX_YIELD == 0)
++				uk_sched_yield();
++		} while (uk_netdev_status_notready(ret));
++	}
++#else
+ 	do {
+ 		ret = uk_netdev_tx_one(dev, 0, nb);
+ 	} while (uk_netdev_status_notready(ret));
++#endif /* CONFIG_LWIP_UKNETDEV_TX_YIELD */
+ 	if (unlikely(ret < 0)) {
+ 		LWIP_DEBUGF(NETIF_DEBUG,
+ 			    ("%s: %c%c%u: Failed to send %"PRIu16" bytes\n",

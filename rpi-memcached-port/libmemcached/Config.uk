@@ -1,0 +1,76 @@
+# rpi-memcached-port/libmemcached: the configuration of the KVM version of memcached-port with the selects of virtio, of the binary
+# buddy allocator and of the -initrd file system removed (bare-metal rpi has no PCI; the network driver, the allocator and the
+# embedded initrd are chosen in the defconfig). Otherwise the same as memcached-port
+### Invisible option for dependencies (selected from APPMEMCACHED)
+config APPMEMCACHED_DEPENDENCIES
+	bool
+	default y
+	# C library
+	select LIBMUSL
+	# Boot, debug, alloc
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	# Linux ABI shim
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	# Process / signal — memcached installs SIGINT/SIGTERM/SIGUSR* handlers
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBPOSIX_PROCESS_MULTITHREADING
+	# Threads + futex — memcached uses pthreads heavily (worker threads, LRU crawler, etc.)
+	select LIBPOSIX_FUTEX
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+	# Time
+	select LIBPOSIX_TIME
+	# Memory — memcached uses mmap for some slab allocators
+	select LIBUKMMAP
+	# Filesystem (in-memory persistence not used; ramfs for any temp file)
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBVFSCORE_AUTOMOUNT_CI_RAMFS
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	# Console
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	# poll/select — libevent uses poll() in our config
+	select LIBPOSIX_POLL
+	# === Network stack (same as iperf3 / mosquitto) ===
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	# (LWIP_* sub-options are in the defconfig — they live under `if LIBLWIP` and use LWIP_ prefix, not LIBLWIP_)
+	# uknetdev + virtio-net
+	select LIBUKNETDEV
+	select LIBUKNETDEV_SCRATCH_AREA
+	# Random source (libevent uses for arc4random)
+	select LIBUKRANDOM
+
+config APPMEMCACHED
+	bool "memcached + vendored libevent"
+	default y
+	depends on ARCH_X86_64 || ARCH_ARM_64
+	help
+	  Memcached 1.6.30 with bundled libevent 2.1.12-stable (vendored)
+	  on Unikraft. poll backend, no SASL, no TLS, no extstore, no proxy.
+
+if APPMEMCACHED
+
+config APPMEMCACHED_DEFAULT_ARGS
+	string "Default memcached arguments (used when -append is not set)"
+	default "memcached -p 11211 -U 0 -m 64 -t 1 -v"
+	help
+	  When QEMU is invoked without -append, the unikernel falls back to
+	  these args. Notes:
+	    -p 11211    TCP port
+	    -U 0        UDP disabled
+	    -m 64       64 MiB cache
+	    -t 1        1 worker thread (single worker)
+	    -v          verbose
+
+endif

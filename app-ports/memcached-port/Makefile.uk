@@ -1,0 +1,99 @@
+################################################################################
+# memcached + vendored libevent for Unikraft
+################################################################################
+
+$(eval $(call addlib_s,appmemcached,$(CONFIG_APPMEMCACHED)))
+
+# === Source registration =====================================================
+# We vendor a curated subset of libevent 2.1.12-stable (poll backend only) and
+# memcached 1.6.30. See README.md for which files are excluded and why.
+
+LIBEVENT_DIR := $(APPMEMCACHED_BASE)/src/libevent
+MEMCACHED_DIR := $(APPMEMCACHED_BASE)/src/memcached
+
+# --- libevent core (11 files) ------------------------------------------------
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/event.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/evmap.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/evutil.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/evutil_rand.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/evutil_time.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/event_tagging.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/log.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/signal.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/strlcpy.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/listener.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/poll.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/buffer.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/bufferevent.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/bufferevent_sock.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/bufferevent_pair.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/bufferevent_ratelim.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/bufferevent_filter.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/evthread.c
+APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/evthread_pthread.c
+# arc4random.c is #included by evutil_rand.c — never compiled standalone
+# (the upstream Makefile.am only ships arc4random.c as a header-like file).
+# APPMEMCACHED_SRCS-y += $(LIBEVENT_DIR)/arc4random.c
+
+# --- memcached core ---------------------------------------------------------
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/memcached.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/assoc.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/items.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/slabs.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/thread.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/stats_prefix.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/hash.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/jenkins_hash.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/murmur3_hash.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/util.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/cache.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/bipbuffer.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/logger.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/crawler.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/slab_automove.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/itoa_ljust.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/proto_text.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/proto_bin.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/crc32c.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/base64.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/storage.c
+# Always-compiled memcached units. Their internals respect ENABLE_RESTART /
+# ENABLE_SASL etc, so they reduce to small no-op functions in our config.
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/restart.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/authfile.c
+APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/daemon.c
+# globals.c is only used by memcached's test harness build (memcached-debug)
+# where memcached.c is *not* linked. The production memcached binary keeps
+# the globals defined in memcached.c. Linking both creates duplicate symbols.
+# APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/globals.c
+# network.c / queue.c are not present in memcached 1.6.30 (functionality
+# is in memcached.c / proto_text.c); excluded.
+# slab_automove_extstore.c is for extstore feature, disabled.
+# APPMEMCACHED_SRCS-y += $(MEMCACHED_DIR)/slab_automove_extstore.c
+
+# === Include paths (CINCLUDES, Unikraft convention) ================================
+APPMEMCACHED_CINCLUDES-y += -I$(LIBEVENT_DIR)
+APPMEMCACHED_CINCLUDES-y += -I$(LIBEVENT_DIR)/include
+APPMEMCACHED_CINCLUDES-y += -I$(LIBEVENT_DIR)/compat
+APPMEMCACHED_CINCLUDES-y += -I$(MEMCACHED_DIR)
+
+# === Compilation flags =======================================================
+APPMEMCACHED_CFLAGS-y += -D_GNU_SOURCE
+APPMEMCACHED_CFLAGS-y += -DHAVE_CONFIG_H
+# Force xxhash to use the portable scalar implementation (no NEON / SSE2 /
+# AVX). Avoids needing arm_neon.h on Unikraft aarch64 toolchains that
+# do not ship the ARM SIMD intrinsic headers.
+APPMEMCACHED_CFLAGS-y += -DXXH_VECTOR=0
+APPMEMCACHED_CFLAGS-y += -DXXH_NO_INTRINSICS=1
+# libevent's internal compile expects EVENT__HAVE_CONFIG_H to find event-config.h.
+APPMEMCACHED_CFLAGS-y += -DEVENT__HAVE_CONFIG_H
+# Disable libevent debug instrumentation (fewer side effects)
+APPMEMCACHED_CFLAGS-y += -DEVENT_HAVE_NETINET_IN_H
+# Relax warnings
+APPMEMCACHED_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPMEMCACHED_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPMEMCACHED_CFLAGS-y += -Wno-format -Wno-implicit-function-declaration
+APPMEMCACHED_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+APPMEMCACHED_CFLAGS-y += -Wno-deprecated-declarations
+APPMEMCACHED_CFLAGS-y += -Wno-pointer-sign -Wno-discarded-qualifiers
+APPMEMCACHED_CFLAGS-y += -Wno-incompatible-pointer-types

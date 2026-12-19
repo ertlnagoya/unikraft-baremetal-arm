@@ -1,0 +1,20 @@
+--- a/plat/rpi/rpi5/aarch64/plat_helpers.S
++++ b/plat/rpi/rpi5/aarch64/plat_helpers.S
+@@ -239,6 +239,17 @@
+ 	 * ---------------------------------------------
+ 	 */
+ func plat_reset_handler
++	/* unikraft-arm experiment: let EL2 and EL1 write CPUECTLR_EL1 (ACTLR bit 1,
++	 * ECTLREN) and the DSU PMU registers (bit 12, CLUSTERPMUEN). Without these
++	 * bits a write traps to EL3 and the Pi hangs (ARM_NATIVE_BENCHMARK 4.8) */
++	mov	x1, #0x1002
++	mrs	x0, actlr_el3
++	orr	x0, x0, x1
++	msr	actlr_el3, x0
++	mrs	x0, actlr_el2
++	orr	x0, x0, x1
++	msr	actlr_el2, x0
++	isb
+ 	/* L2 cache setup only needed on RPi4 */
+ 	_plat_rpi_get_model
+ 	cmp	w0, #4

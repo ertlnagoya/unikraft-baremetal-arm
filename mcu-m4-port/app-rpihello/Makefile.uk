@@ -1,0 +1,7 @@
+################################################################################
+# rpihello — rpi-baremetal-port's check application, ported to a Cortex-M4
+################################################################################
+
+$(eval $(call addlib_s,apprpihello,$(CONFIG_APPRPIHELLO)))
+
+APPRPIHELLO_SRCS-y += $(APPRPIHELLO_BASE)/main.c

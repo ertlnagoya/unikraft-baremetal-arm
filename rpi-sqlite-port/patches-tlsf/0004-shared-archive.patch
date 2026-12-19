@@ -1,0 +1,18 @@
+Use the TLSF archive in lib-tlsf's own directory when there is one (tools/fetch-lib-sources.sh puts it there), instead of
+downloading it into every build directory. Without it, the download works as before.
+
+--- a/Makefile.uk
++++ b/Makefile.uk
+@@ -43,7 +43,12 @@
+ LIBTLSF_DIR=TLSF-$(LIBTLSF_VERSION)
+ 
+ LIBTLSF_PATCHDIR=$(LIBTLSF_BASE)/patches
++LIBTLSF_ARCHIVE:=$(wildcard $(LIBTLSF_BASE)/TLSF-$(LIBTLSF_VERSION).tbz2)
++ifneq ($(LIBTLSF_ARCHIVE),)
++$(eval $(call unarchive,libtlsf,$(LIBTLSF_ARCHIVE)))
++else
+ $(eval $(call fetch,libtlsf,$(LIBTLSF_URL),TLSF-$(LIBTLSF_VERSION).tbz2))
++endif
+ $(eval $(call patch,libtlsf,$(LIBTLSF_PATCHDIR),$(LIBTLSF_DIR)))
+ 
+ ################################################################################

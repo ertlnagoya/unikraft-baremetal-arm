@@ -1,0 +1,161 @@
+################################################################################
+# Nginx 1.28.3 (HTTP-only, single-process, poll backend) for Unikraft
+################################################################################
+
+$(eval $(call addlib_s,appnginx,$(CONFIG_APPNGINX)))
+
+NGX_DIR := $(APPNGINX_BASE)/src
+
+# === Core (36 files) =========================================================
+APPNGINX_SRCS-y += $(NGX_DIR)/core/nginx.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_array.c
+# ngx_bpf.c omitted — linux/bpf.h unavailable, REUSEPORT_CBPF disabled
+# APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_bpf.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_buf.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_conf_file.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_connection.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_cpuinfo.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_crc32.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_crypt.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_cycle.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_file.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_hash.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_inet.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_list.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_log.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_md5.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_murmurhash.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_open_file_cache.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_output_chain.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_palloc.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_parse.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_parse_time.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_proxy_protocol.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_queue.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_radix_tree.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_rbtree.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_resolver.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_rwlock.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_sha1.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_shmtx.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_slab.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_spinlock.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_string.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_syslog.c
+APPNGINX_SRCS-y += $(NGX_DIR)/core/ngx_times.c
+
+# === Event (7 files) =========================================================
+# epoll/kqueue/devpoll backends are OMITTED. Use the poll backend instead.
+APPNGINX_SRCS-y += $(NGX_DIR)/event/modules/ngx_poll_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event_accept.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event_connect.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event_pipe.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event_posted.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event_timer.c
+APPNGINX_SRCS-y += $(NGX_DIR)/event/ngx_event_udp.c
+
+# === HTTP core + modules =====================================================
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_access_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_auth_basic_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_autoindex_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_browser_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_charset_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_chunked_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_empty_gif_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_fastcgi_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_geo_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_headers_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_index_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_limit_conn_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_limit_req_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_log_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_map_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_memcached_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_mirror_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_not_modified_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_proxy_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_range_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_referer_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_scgi_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_split_clients_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_ssi_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_static_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_try_files_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_upstream_hash_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_upstream_ip_hash_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_upstream_keepalive_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_upstream_least_conn_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_upstream_random_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_upstream_zone_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_userid_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/modules/ngx_http_uwsgi_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_copy_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_core_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_header_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_parse.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_postpone_filter_module.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_request.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_request_body.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_script.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_special_response.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_upstream.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_upstream_round_robin.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_variables.c
+APPNGINX_SRCS-y += $(NGX_DIR)/http/ngx_http_write_filter_module.c
+
+# === OS / Unix (25 files) ====================================================
+# ngx_linux_sendfile_chain.c REMOVED: no Linux sendfile available
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_alloc.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_channel.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_daemon.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_dlopen.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_errno.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_files.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_linux_init.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_posix_init.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_process.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_process_cycle.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_readv_chain.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_recv.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_send.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_setaffinity.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_setproctitle.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_shmem.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_socket.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_time.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_udp_recv.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_udp_send.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_udp_sendmsg_chain.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_user.c
+APPNGINX_SRCS-y += $(NGX_DIR)/os/unix/ngx_writev_chain.c
+
+# === Hand-written autoconf outputs ===========================================
+# ngx_modules.c is the generated module list, with ngx_epoll_module → ngx_poll_module
+APPNGINX_SRCS-y += $(NGX_DIR)/autoconf/ngx_modules.c
+
+# === Include paths (CINCLUDES, Unikraft convention) ===============================
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/autoconf
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/core
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/event
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/event/modules
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/os/unix
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/http
+APPNGINX_CINCLUDES-y += -I$(NGX_DIR)/http/modules
+
+# === Compilation flags =======================================================
+APPNGINX_CFLAGS-y += -D_GNU_SOURCE
+APPNGINX_CFLAGS-y += -DNGX_HAVE_CONFIG_H
+# Relax warnings (we'll iterate)
+APPNGINX_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPNGINX_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPNGINX_CFLAGS-y += -Wno-unused-function -Wno-unused-label
+APPNGINX_CFLAGS-y += -Wno-format -Wno-format-security
+APPNGINX_CFLAGS-y += -Wno-implicit-function-declaration
+APPNGINX_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+APPNGINX_CFLAGS-y += -Wno-deprecated-declarations
+APPNGINX_CFLAGS-y += -Wno-pointer-sign -Wno-discarded-qualifiers
+APPNGINX_CFLAGS-y += -Wno-incompatible-pointer-types
+APPNGINX_CFLAGS-y += -Wno-pointer-arith

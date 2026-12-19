@@ -1,0 +1,18 @@
+haproxy: avoid malloc(0) when allocating the statistics counters
+
+EXTRA_COUNTERS_ALLOC mallocs counters->size bytes, which is 0 when no statistics module is
+registered. glibc and musl return a valid pointer for malloc(0); Unikraft's allocator returns
+NULL, haproxy takes that as a failure and stops with "cannot allocate all counters for proxy
+statistics". Allocate at least one byte.
+
+--- a/include/haproxy/stats-t.h
++++ b/include/haproxy/stats-t.h
+@@ -612,7 +612,7 @@
+ #define EXTRA_COUNTERS_ALLOC(counters, alloc_failed_label) \
+ 	do {                                               \
+ 		typeof(counters) _ctr = (counters);        \
+-		_ctr->data = malloc((_ctr)->size);         \
++		_ctr->data = malloc((_ctr)->size ?: 1);    \
+ 		if (!_ctr->data)                           \
+ 			goto alloc_failed_label;           \
+ 	} while (0)

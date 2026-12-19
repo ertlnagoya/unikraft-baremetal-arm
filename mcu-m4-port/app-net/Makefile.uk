@@ -1,0 +1,9 @@
+################################################################################
+# net — rpi-net-port's server (../rpi-net-port/main.c, unchanged) on a Cortex-M4
+################################################################################
+
+$(eval $(call addlib_s,apprpinet,$(CONFIG_APPRPINET)))
+
+APPRPINET_SRCS-y += $(APPRPINET_BASE)/../../rpi-net-port/main.c
+APPRPINET_SRCS-y += $(APPRPINET_BASE)/compat.c
+APPRPINET_CFLAGS-y += -include $(APPRPINET_BASE)/include/nolibc-compat.h

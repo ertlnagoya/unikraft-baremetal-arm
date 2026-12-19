@@ -1,0 +1,8 @@
+NGINX_VERSION=1.28.3
+fetched_at=2026-05-11T05:49:00Z
+tarball.sha256=2c96a946bfb0882a21744ed429770a2123ae1828c7c48665092993ddee91a918
+source: https://nginx.org/download/nginx-1.28.3.tar.gz
+notes:
+  - src/mail and src/stream are NOT vendored (HTTP-only build)
+  - auto-generated headers (ngx_auto_config.h, ngx_auto_headers.h, ngx_modules.c)
+    are hand-written under src/ alongside this file.

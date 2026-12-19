@@ -1,0 +1,28 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-mmap/mmap.c
++++ /tmp/uk-workspace/unikraft/lib/posix-mmap/mmap.c
+@@ -328,3 +328,25 @@
+ 	/* Since swap memory is not supported, this doesn't make sense */
+ 	return 0;
+ }
++
++UK_SYSCALL_R_DEFINE(int, munlock, const void*, addr, size_t, len)
++{
++	/* Since swap memory is not supported, this doesn't make sense */
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, mlockall, int, flags)
++{
++	/* There is no swap and pages are never paged out to disk, so all
++	 * memory is permanently resident; the locking guarantee that
++	 * mlockall() asks for always holds. Returning success is therefore
++	 * semantically correct, not a fake stub.
++	 */
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, munlockall)
++{
++	/* See mlockall() */
++	return 0;
++}

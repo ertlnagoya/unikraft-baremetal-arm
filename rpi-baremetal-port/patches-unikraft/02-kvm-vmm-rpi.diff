@@ -1,0 +1,210 @@
+diff --git a/plat/kvm/Config.uk b/plat/kvm/Config.uk
+index 929b13b..fc9acf6 100644
+--- a/plat/kvm/Config.uk
++++ b/plat/kvm/Config.uk
+@@ -45,7 +45,7 @@ config KVM_BOOT_PROTO_MULTIBOOT
+ 
+ config KVM_BOOT_PROTO_LXBOOT
+ 	bool "Lxboot"
+-	depends on KVM_VMM_FIRECRACKER || (KVM_VMM_QEMU && ARCH_ARM_64)
++	depends on KVM_VMM_FIRECRACKER || KVM_VMM_RPI || (KVM_VMM_QEMU && ARCH_ARM_64)
+ 	help
+ 		Linux 64-bit Boot Protocol
+ 
+@@ -65,7 +65,7 @@ config KVM_BOOT_PROTO_EFI_STUB
+ 		Make Unikraft bootable by UEFI firmware
+ 
+ comment "Hint: EFI stub depends on OPTIMIZE_PIE"
+-	depends on !OPTIMIZE_PIE && !KVM_VMM_FIRECRACKER
++	depends on !OPTIMIZE_PIE && !KVM_VMM_FIRECRACKER && !KVM_VMM_RPI
+ endchoice
+ 
+ if KVM_BOOT_PROTO_EFI_STUB
+@@ -133,6 +133,26 @@ config KVM_VMM_FIRECRACKER
+ 	imply LIBUKRTC_PL031
+ 	depends on ARCH_X86_64 || ARCH_ARM_64
+ 
++config KVM_VMM_RPI
++	bool "Raspberry Pi 4/5 (bare metal, experimental)"
++	depends on ARCH_ARM_64
++	select KVM_BOOT_PROTO_LXBOOT
++	select OPTIMIZE_PIE
++	imply LIBPL011 if LIBUKCONSOLE
++	imply LIBPL011_EARLY_CONSOLE if LIBUKCONSOLE
++	imply LIBUKINTCTLR_GICV2
++	help
++		Run directly on a Raspberry Pi 4 (BCM2711) or 5 (BCM2712),
++		without a hypervisor. The firmware loads the image like a
++		Linux arm64 kernel (kernel= in config.txt) and enters it at
++		EL2; the entry code drops to EL1. The image is built
++		position independent, since the firmware decides the load
++		address.
++
++		Only the first 1 GiB of RAM is used. Devices are limited to
++		the PL011 UART, the GIC-400 and the generic timer: there is
++		no storage or network yet.
++
+ endchoice
+ endif
+ 
+diff --git a/plat/kvm/Linker.uk b/plat/kvm/Linker.uk
+index 51bc709..6d0b0d9 100644
+--- a/plat/kvm/Linker.uk
++++ b/plat/kvm/Linker.uk
+@@ -31,6 +31,8 @@ ifeq ($(CONFIG_KVM_VMM_QEMU),y)
+ KVM_VMM := qemu
+ else ifeq ($(CONFIG_KVM_VMM_FIRECRACKER),y)
+ KVM_VMM := fc
++else ifeq ($(CONFIG_KVM_VMM_RPI),y)
++KVM_VMM := rpi
+ else
+ KVM_VMM := kvm
+ endif
+diff --git a/plat/kvm/Makefile.uk b/plat/kvm/Makefile.uk
+index d6af82d..be91dce 100644
+--- a/plat/kvm/Makefile.uk
++++ b/plat/kvm/Makefile.uk
+@@ -76,6 +76,9 @@ endif
+ ifeq ($(CONFIG_KVM_VMM_FIRECRACKER),y)
+ LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/firecracker_bpt64.S|arm
+ endif
++ifeq ($(CONFIG_KVM_VMM_RPI),y)
++LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/rpi_bpt64.S|arm
++endif
+ ifeq ($(CONFIG_KVM_BOOT_PROTO_EFI_STUB),y)
+ LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/efi_post.c|isr
+ LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/efi_entry64.S|arm
+diff --git a/plat/kvm/arm/rpi_bpt64.S b/plat/kvm/arm/rpi_bpt64.S
+new file mode 100644
+index 0000000..b71f5df
+--- /dev/null
++++ b/plat/kvm/arm/rpi_bpt64.S
+@@ -0,0 +1,110 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Copyright (c) 2026, The Unikraft Authors.
++ * Licensed under the BSD-3-Clause License (the "License").
++ * You may not use this file except in compliance with the License.
++ */
++
++#include <arm/arm64/pagetable.S>
++
++#include <uk/config.h>
++#include <uk/reloc.h>
++
++/* ------------------ Memory Map of Raspberry Pi 4 and 5 -------------------
++ *
++ * Both boards have RAM from 0 and the first bank ends just below 1 GiB, at
++ * the VideoCore's carve-out (Pi 5: 0x3fc00000). The firmware loads the image,
++ * the DTB and the initrd into that bank, so the boot page tables map only
++ * this first GiB as RAM; memory above it is dropped by ukplat_mem_init().
++ *
++ * 0x0000000000000000 - 0x000000003fffffff	RAM:            0 -   1GiB
++ * 0x00000000c0000000 - 0x00000000ffffffff	Pi 4 peripherals (low mode),
++ *						GIC-400 @ 0xff840000
++ * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high mode)
++ * 0x0000001000000000 - 0x000000107fffffff	Pi 5 peripherals,
++ *						PL011 @ 0x107d001000,
++ *						GIC-400 @ 0x107fff9000
++ *
++ * The device windows of the other board are mapped as well, so one image
++ * runs on both. Device memory is never accessed speculatively, so mapping a
++ * window with nothing behind it is harmless, and on the Pi 5 the 3-4 GiB
++ * window is RAM that this image does not use. The Pi 5's PCIe/RP1 windows
++ * (0x1f00000000 and up) are not mapped.
++ *
++ * Notice: The page tables below use the Unikraft indexing convention (x86).
++ */
++.section .data
++.align 4
++.global bpt_unmap_mrd
++bpt_unmap_mrd:
++	.quad	0x0000000000000000		/* 0 */
++	.quad	0x0000000000000000		/* 0 */
++	.quad	0x0000000000000000		/* Page-aligned */
++	.quad	0x0000000040000000		/* 1 GiB of RAM */
++	.quad	0x0000000000040000		/* Page count */
++	.short	0x0000000000000000
++	.short	0x0000000000000010		/* UKPLAT_MEMRF_UNMAP */
++	.space	36
++
++.global arm64_bpt_l3_pt0
++
++/* L3: 0 - 256TiB (512GiB / entry)
++ *
++ * 0x0000000000000000 - 0x0000007fffffffff	Table descriptor to l2_pt0
++ * 0x0000008000000000 - 0x0000ff7fffffffff	Unmapped
++ * 0x0000ff8000000000 - 0x0000ffffffffffff	Table descriptor to l2_pt511
++ */
++.align 12
++arm64_bpt_l3_pt0:
++	ur_pte  arm64_bpt_l2_pt0, UK_ARCH_ARM64_PTE_TYPE_TABLE
++	pte_zero	, 510
++#if CONFIG_HAVE_PAGING
++	ur_pte  arm64_bpt_l2_pt511, UK_ARCH_ARM64_PTE_TYPE_TABLE
++#else /* !CONFIG_HAVE_PAGING */
++	pte_zero	, 1
++#endif /* !CONFIG_HAVE_PAGING */
++
++/* L2: 0 - 512GiB (1GiB / entry)
++ *
++ * 0x0000000000000000 - 0x000000003fffffff	Table descriptor to l1_pt0
++ * 0x0000000040000000 - 0x00000000bfffffff	Unmapped
++ * 0x00000000c0000000 - 0x00000000ffffffff	Pi 4 peripherals (low)
++ * 0x0000000100000000 - 0x000000043fffffff	Unmapped
++ * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high)
++ * 0x0000000480000000 - 0x0000000fffffffff	Unmapped
++ * 0x0000001000000000 - 0x000000107fffffff	Pi 5 peripherals
++ * 0x0000001080000000 - 0x0000007fffffffff	Unmapped
++ */
++.align 12
++arm64_bpt_l2_pt0:
++	ur_pte  arm64_bpt_l1_pt0, UK_ARCH_ARM64_PTE_TYPE_TABLE
++	pte_zero	0x0000000040000000, 2
++	pte_fill	0x00000000c0000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
++	pte_zero	0x0000000100000000, 13
++	pte_fill	0x0000000440000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
++	pte_zero	0x0000000480000000, 46
++	pte_fill	0x0000001000000000, 2, 2, PTE_BLOCK_DEVICE_nGnRE
++	pte_zero	0x0000001080000000, 446
++
++#if CONFIG_HAVE_PAGING
++/* L2: 255.5 TiB - 256TiB (1GiB / entry)
++ *
++ * 0x0000ff8000000000 - 0x0000ff803fffffff	Direct-mapped RAM (first GiB)
++ * 0x0000ff8040000000 - 0x0000ffffffffffff	Unmapped
++ *
++ * Unlike under a VMM, the direct map must not cover the peripheral windows:
++ * as Normal memory they could be read speculatively, which real devices
++ * do not tolerate (e.g., reading a UART data register pops its FIFO).
++ */
++.align 12
++arm64_bpt_l2_pt511:
++	pte_fill	0x0000000000000000, 1, 2, PTE_BLOCK_NORMAL_RW
++	pte_zero	0x0000000040000000, 511
++#endif /* CONFIG_HAVE_PAGING */
++
++/* L1: 0 - 1GiB (2MiB / entry)
++ *
++ * 0x0000000000000000 - 0x000000003fffffff	RAM	@ 0
++ */
++.align 12
++arm64_bpt_l1_pt0:
++	pte_fill	0x0000000000000000, 512, 1, PTE_BLOCK_NORMAL_RWX
+diff --git a/plat/kvm/include/kvm-arm64/image.h b/plat/kvm/include/kvm-arm64/image.h
+index 8464601..3e67568 100644
+--- a/plat/kvm/include/kvm-arm64/image.h
++++ b/plat/kvm/include/kvm-arm64/image.h
+@@ -10,7 +10,12 @@
+ #define RAM_BASE_ADDR 0x40000000
+ #elif CONFIG_KVM_VMM_FIRECRACKER
+ #define RAM_BASE_ADDR 0x80000000
+-#endif /* CONFIG_KVM_VMM_FIRECRACKER  */
++#elif CONFIG_KVM_VMM_RPI
++/* Link-time base only: the image is position independent and the firmware
++ * picks the load address (0x200000 by default, see kernel_address).
++ */
++#define RAM_BASE_ADDR 0x200000
++#endif /* CONFIG_KVM_VMM_RPI  */
+ 
+ #define DTB_RESERVED_SIZE 0x100000
+ 

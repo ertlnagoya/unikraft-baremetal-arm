@@ -1,0 +1,5 @@
+FROM debian:trixie
+# unzip is needed to extract the lwIP zip that lib-lwip fetches at build time (rpi-net-port)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential flex bison python3 git bc libncurses-dev ca-certificates wget unzip \
+    && rm -rf /var/lib/apt/lists/*

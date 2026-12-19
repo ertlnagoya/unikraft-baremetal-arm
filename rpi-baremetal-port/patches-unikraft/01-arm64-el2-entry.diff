@@ -1,0 +1,204 @@
+diff --git a/plat/common/include/arm/arm64/el2.S b/plat/common/include/arm/arm64/el2.S
+new file mode 100644
+index 0000000..ddbb58e
+--- /dev/null
++++ b/plat/common/include/arm/arm64/el2.S
+@@ -0,0 +1,91 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Copyright (c) 2026, The Unikraft Authors.
++ * Licensed under the BSD-3-Clause License (the "License").
++ * You may not use this file except in compliance with the License.
++ */
++
++/* Leave EL2 for EL1, for boot loaders that enter the image at EL2.
++ *
++ * The Linux arm64 boot protocol allows entry at EL2 and bare-metal firmware
++ * uses it (e.g., the Raspberry Pi firmware via TF-A), while the rest of the
++ * entry code only programs *_EL1 registers. Under a hypervisor the image is
++ * entered at EL1 and this is a no-op.
++ *
++ * The EL2 state set up here is the minimum for a non-VHE EL1 kernel, modelled
++ * after Linux's init_kernel_el: EL1 is AArch64, has access to the physical
++ * counter and timer, is not trapped on FP/SIMD, debug or PMU accesses, and
++ * may use the GICv3 system registers if the CPU has them. Entry at EL3 is not
++ * supported and is left unhandled.
++ *
++ * \param el    register that receives the exception level we were entered at
++ * \param tmp   scratch register
++ * \param tmp2  scratch register
++ */
++.macro el2_to_el1 el, tmp, tmp2
++	mrs	\el, CurrentEL
++	ubfx	\el, \el, #2, #2
++	cmp	\el, #2
++	b.ne	.Lel2_to_el1_done\@
++
++	/* EL1 is AArch64; no VHE (E2H=0), nothing routed to EL2 */
++	mov	\tmp, #(1 << 31)		/* HCR_EL2.RW */
++	msr	hcr_el2, \tmp
++
++	/* EL1 may use the physical counter and timer (EL1PCTEN, EL1PCEN) */
++	mrs	\tmp, cnthctl_el2
++	orr	\tmp, \tmp, #3
++	msr	cnthctl_el2, \tmp
++	msr	cntvoff_el2, xzr
++
++	/* Do not trap FP/SIMD (TFP=0); keep the RES1 bits set */
++	mov	\tmp, #0x32ff
++	msr	cptr_el2, \tmp
++	msr	hstr_el2, xzr
++
++	/* Do not trap PMU or debug accesses; give all counters to EL1 */
++	mrs	\tmp, id_aa64dfr0_el1
++	sbfx	\tmp, \tmp, #8, #4		/* PMUVer, 0xf (IMPDEF) < 0 */
++	cmp	\tmp, #1
++	b.lt	.Lel2_to_el1_nopmu\@
++	mrs	\tmp2, pmcr_el0
++	ubfx	\tmp2, \tmp2, #11, #5		/* PMCR_EL0.N */
++	b	.Lel2_to_el1_mdcr\@
++.Lel2_to_el1_nopmu\@:
++	mov	\tmp2, xzr
++.Lel2_to_el1_mdcr\@:
++	msr	mdcr_el2, \tmp2
++
++	/* GICv3 system register interface, if implemented */
++	mrs	\tmp, id_aa64pfr0_el1
++	ubfx	\tmp, \tmp, #24, #4		/* ID_AA64PFR0_EL1.GIC */
++	cbz	\tmp, .Lel2_to_el1_nogicv3\@
++	mrs	\tmp, S3_4_C12_C9_5		/* ICC_SRE_EL2 */
++	orr	\tmp, \tmp, #(1 << 0)		/* SRE */
++	orr	\tmp, \tmp, #(1 << 3)		/* Enable (EL1 access) */
++	msr	S3_4_C12_C9_5, \tmp
++	isb
++	msr	S3_4_C12_C11_0, xzr		/* ICH_HCR_EL2 */
++.Lel2_to_el1_nogicv3\@:
++
++	/* What EL1 reads as its own MIDR/MPIDR */
++	mrs	\tmp, midr_el1
++	msr	vpidr_el2, \tmp
++	mrs	\tmp, mpidr_el1
++	msr	vmpidr_el2, \tmp
++
++	/* No stage-2 translation */
++	msr	vttbr_el2, xzr
++
++	/* EL1 starts with the MMU and caches off; only the RES1 bits set */
++	ldr	\tmp, =0x30d00800
++	msr	sctlr_el1, \tmp
++
++	/* Return to EL1h with DAIF masked */
++	mov	\tmp, #0x3c5
++	msr	spsr_el2, \tmp
++	adr	\tmp, .Lel2_to_el1_done\@
++	msr	elr_el2, \tmp
++	isb
++	eret
++.Lel2_to_el1_done\@:
++.endm
+diff --git a/plat/kvm/arm/entry64.S b/plat/kvm/arm/entry64.S
+index 8e9d248..0ef2d07 100644
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -36,9 +36,20 @@
+ #include <uk/plat/common/sections.h>
+ #include <uk/config.h>
+ #include <uk/reloc.h>
++#include <arm/arm64/el2.S>
+ 
+ #define BOOTSTACK_SIZE	4096
+ 
++/* Start of the region whose cache lines are maintained at entry. Under a VMM
++ * the image is preceded by the space reserved for the DTB; on bare metal
++ * that memory belongs to the firmware and may hold its live (dirty) data.
++ */
++#if CONFIG_KVM_VMM_RPI
++#define IMAGE_CACHE_START _base_addr
++#else
++#define IMAGE_CACHE_START _start_ram_addr
++#endif
++
+ /* Prefer using in-image stack, to avoid conflicts when unmapping is done by
+  * paging_init (it invalidates our stack)
+  */
+@@ -46,6 +57,12 @@
+ .space BOOTSTACK_SIZE
+ lcpu_bootstack:
+ 
++.section .data
++.align 3
++.globl _libkvmplat_boot_el
++_libkvmplat_boot_el:
++	.quad	0
++
+ .text
+ ENTRY(_libkvmplat_entry)
+ 
+@@ -53,6 +70,11 @@ ENTRY(_libkvmplat_entry)
+ 	mov x25, x0 /* preserve dtb addr */
+ #endif
+ 
++	/* Bare-metal boot loaders may enter at EL2. Keep the entry EL in x24
++	 * for _libkvmplat_boot_el.
++	 */
++	el2_to_el1 x24, x9, x10
++
+ #ifdef CONFIG_FPSIMD
+ 	/* Enable fp/simd support */
+ 	ldr        x0, =(3 << 20)
+@@ -82,7 +104,7 @@ ENTRY(_libkvmplat_entry)
+ 	cbz	x19, 1f
+ #endif /* !CONFIG_LIBUKRELOC */
+ 
+-	ur_addr	x0, _start_ram_addr
++	ur_addr	x0, IMAGE_CACHE_START
+ 	ur_addr	x1, _end
+ 	sub	x1, x1, x0
+ 	bl	clean_and_invalidate_dcache_range
+@@ -97,7 +119,7 @@ ENTRY(_libkvmplat_entry)
+ #if CONFIG_LIBUKRELOC
+ 	b	1f
+ 0:
+-	ur_addr	x0, _start_ram_addr
++	ur_addr	x0, IMAGE_CACHE_START
+ 	ur_addr	x1, _end
+ 	sub	x1, x1, x0
+ 	bl	invalidate_dcache_range
+@@ -133,6 +155,10 @@ ENTRY(_libkvmplat_entry)
+ 	ur_addr	x1, _uk_pcpuvar_base
+ 	msr	tpidr_el1, x1
+ 
++	/* Record the EL we were entered at, now that stores are cached */
++	ur_addr	x1, _libkvmplat_boot_el
++	str	x24, [x1]
++
+ 	/* Jump to early init */
+ #if defined(CONFIG_KVM_BOOT_PROTO_LXBOOT)
+ 	mov x0, x25      /* dtb in x0 */
+diff --git a/plat/kvm/arm/setup.c b/plat/kvm/arm/setup.c
+index 94a0f67..7de24aa 100644
+--- a/plat/kvm/arm/setup.c
++++ b/plat/kvm/arm/setup.c
+@@ -46,6 +46,11 @@
+ #include <uk/arch/memtag.h>
+ #endif /* CONFIG_HAVE_MEMTAG */
+ 
++#if !CONFIG_KVM_BOOT_PROTO_EFI_STUB
++/* Exception level the image was entered at (entry64.S) */
++extern __u64 _libkvmplat_boot_el;
++#endif /* !CONFIG_KVM_BOOT_PROTO_EFI_STUB */
++
+ /* At this point we expect that the C runtime is configured and that
+  * bootcode has enabled all CPU features used by compiled code.
+  */
+@@ -61,6 +66,11 @@ void __no_pauth _ukplat_entry(void)
+ 
+ 	uk_boot_early_init(bi);
+ 
++#if !CONFIG_KVM_BOOT_PROTO_EFI_STUB
++	uk_pr_info("Entered at EL%lu%s\n", _libkvmplat_boot_el,
++		   _libkvmplat_boot_el == 2 ? ", dropped to EL1" : "");
++#endif /* !CONFIG_KVM_BOOT_PROTO_EFI_STUB */
++
+ 	/* Allocate boot stack */
+ 	bstack = ukplat_memregion_alloc(__STACK_SIZE, UKPLAT_MEMRT_STACK,
+ 					UKPLAT_MEMRF_READ |

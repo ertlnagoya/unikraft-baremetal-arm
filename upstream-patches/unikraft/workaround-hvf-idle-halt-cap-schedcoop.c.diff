@@ -1,0 +1,29 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/ukschedcoop/schedcoop.c
++++ /tmp/uk-workspace/unikraft/lib/ukschedcoop/schedcoop.c
+@@ -219,10 +219,22 @@
+ 		now = ukplat_monotonic_clock();
+ 
+ 		if (!wake_up_time || wake_up_time > now) {
+-			if (wake_up_time)
+-				uk_lcpu_halt_irq_until(wake_up_time);
+-			else
+-				uk_lcpu_halt_irq();
++			/* Workaround (2026-07-14): on Apple Silicon
++			 * HVF (observed with QEMU 11 / macOS 26, M3), the
++			 * generic-timer wakeup from WFI is occasionally lost
++			 * right after virtio-net RX interrupt handling. The
++			 * guest then sleeps in WFI forever and every timed
++			 * wait (semaphore/select/poll timeouts) stalls, while
++			 * event wakeups keep working. Bounding the idle halt
++			 * makes the idle thread re-evaluate deadlines at
++			 * least every 100 ms, which restores timed waits at
++			 * negligible cost. No effect observed on KVM/TCG.
++			 */
++			__nsec halt_until = now + ukarch_time_msec_to_nsec(100);
++
++			if (wake_up_time && wake_up_time < halt_until)
++				halt_until = wake_up_time;
++			uk_lcpu_halt_irq_until(halt_until);
+ 
+ 			/* handle pending events if any */
+ 			uk_lcpu_irqs_handle_pending();

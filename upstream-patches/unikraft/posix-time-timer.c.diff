@@ -1,0 +1,510 @@
+# posix-time: implement clock_settime, clock_adjtime and adjtimex (disciplined realtime clock)
+#
+diff --git a/lib/posix-time/timer.c b/lib/posix-time/timer.c
+index 92d482df..beeda704 100644
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-time/timer.c
++++ /tmp/uk-workspace/unikraft/lib/posix-time/timer.c
+@@ -1,6 +1,22 @@
+ /* SPDX-License-Identifier: BSD-3-Clause */
+ /*
+- * Authors: Costin Lupu <costin.lupu@cs.pub.ro>
++ * POSIX interval timers (timer_create() & friends) and setitimer()
++ * on top of uksched + posix-process signals.
++ *
++ * Each armed timer is backed by a dedicated worker thread that waits on a
++ * control semaphore with a timeout equal to the time left until the next
++ * expiry. timer_settime()/timer_delete() poke the semaphore so the worker
++ * re-evaluates its state. On expiry the worker delivers the requested
++ * signal through the syscall shim (tkill for SIGEV_THREAD_ID, kill for
++ * SIGEV_SIGNAL), which wakes threads blocked in sigwait()/sigtimedwait().
++ *
++ * Limitations (documented, not hidden):
++ *  - siginfo si_code is that of kill()/tkill(), not SI_TIMER.
++ *  - SIGEV_THREAD never reaches the kernel (handled by the libc).
++ *  - Requires uksched threads and uklock semaphores; without them the
++ *    original ENOTSUP stubs remain.
++ *
++ * Authors: Costin Lupu <costin.lupu@cs.pub.ro> (original stubs)
+  *
+  * Copyright (c) 2019, University Politehnica of Bucharest. All rights reserved.
+  *
+@@ -31,11 +47,458 @@
+  */
+ 
+ #include <errno.h>
++#include <limits.h>
++#include <signal.h>
++#include <string.h>
+ #include <time.h>
++#include <sys/time.h>
++#include <uk/config.h>
+ #include <uk/essentials.h>
+ #include <uk/print.h>
+ #include <uk/syscall.h>
+ 
++#if CONFIG_LIBUKSCHED && CONFIG_LIBUKLOCK_SEMAPHORE
++
++#include <uk/alloc.h>
++#include <uk/plat/time.h>
++#include <uk/sched.h>
++#include <uk/semaphore.h>
++#include <uk/thread.h>
++
++#ifndef SIGEV_THREAD_ID
++#define SIGEV_THREAD_ID 4
++#endif
++
++#define POSIX_TIMER_MAX 16
++
++#define POSIX_TIMER_NSEC_PER_SEC 1000000000ULL
++
++/* Kernel-ABI sigevent layout as passed by the libc (struct ksigevent in
++ * musl): the userspace struct sigevent contains function pointers and
++ * padding that never cross the syscall boundary.
++ */
++struct uk_ksigevent {
++	union sigval sigev_value;
++	int sigev_signo;
++	int sigev_notify;
++	int sigev_tid;
++};
++
++struct posix_timer {
++	int id;
++	clockid_t clockid;
++	int notify;		/* SIGEV_SIGNAL / SIGEV_NONE / SIGEV_THREAD_ID */
++	int signo;
++	int tid;		/* target tid for SIGEV_THREAD_ID */
++	long pid;		/* target pid for SIGEV_SIGNAL (captured at
++				 * creation; the worker thread is not a POSIX
++				 * thread and cannot call getpid itself)
++				 */
++	/* Current arming; times are absolute on `clockid`, 0 = disarmed */
++	__nsec next;
++	__nsec interval;
++	int overrun;
++	volatile int deleted;
++	struct uk_semaphore ctl;
++	struct uk_thread *thread;
++	struct uk_alloc *a;
++};
++
++static struct posix_timer *timers[POSIX_TIMER_MAX];
++
++extern __nsec uk_time_realtime_ns(void);
++
++static __nsec pt_clock_now(clockid_t clockid)
++{
++	switch (clockid) {
++	case CLOCK_REALTIME:
++	case CLOCK_REALTIME_COARSE:
++		return uk_time_realtime_ns();
++	default:
++		return ukplat_monotonic_clock();
++	}
++}
++
++static __nsec pt_ts_to_ns(const struct timespec *ts)
++{
++	return (__nsec)ts->tv_sec * POSIX_TIMER_NSEC_PER_SEC + ts->tv_nsec;
++}
++
++static void pt_ns_to_ts(__nsec ns, struct timespec *ts)
++{
++	ts->tv_sec = ns / POSIX_TIMER_NSEC_PER_SEC;
++	ts->tv_nsec = ns % POSIX_TIMER_NSEC_PER_SEC;
++}
++
++static int pt_ts_valid(const struct timespec *ts)
++{
++	return ts->tv_nsec >= 0 &&
++	       ts->tv_nsec < (long)POSIX_TIMER_NSEC_PER_SEC &&
++	       ts->tv_sec >= 0;
++}
++
++static void pt_fire(struct posix_timer *pt)
++{
++	long rc;
++
++	switch (pt->notify) {
++	case SIGEV_NONE:
++		return;
++	case SIGEV_THREAD_ID:
++		rc = uk_syscall_r(SYS_tkill, (long)pt->tid, (long)pt->signo);
++		break;
++	default: /* SIGEV_SIGNAL */
++		rc = uk_syscall_r(SYS_kill, pt->pid, (long)pt->signo);
++		break;
++	}
++	if (unlikely(rc))
++		uk_pr_warn("posix-timer %d: could not deliver signal %d (%ld)\n",
++			   pt->id, pt->signo, rc);
++}
++
++static void pt_worker(void *arg) __noreturn;
++
++static void pt_worker(void *arg)
++{
++	struct posix_timer *pt = (struct posix_timer *)arg;
++	__nsec now;
++
++	for (;;) {
++		if (pt->deleted)
++			break;
++		if (!pt->next) {
++			/* Disarmed: wait until poked */
++			uk_semaphore_down(&pt->ctl);
++			continue;
++		}
++		now = pt_clock_now(pt->clockid);
++		if (now < pt->next) {
++			/* Wait until expiry or until poked, then
++			 * re-evaluate (the configuration may have changed)
++			 */
++			uk_semaphore_down_to(&pt->ctl, pt->next - now);
++			continue;
++		}
++		/* Expired */
++		pt_fire(pt);
++		if (pt->interval) {
++			__nsec missed = (now - pt->next) / pt->interval;
++
++			pt->overrun = MIN(missed, (__nsec)INT_MAX);
++			pt->next += (missed + 1) * pt->interval;
++		} else {
++			pt->next = 0;
++		}
++		/* Hand the CPU to the thread we just signalled. With a
++		 * cooperative scheduler this is also what prevents the
++		 * worker from monopolizing the CPU when it runs behind
++		 * schedule (catch-up would otherwise starve everyone).
++		 */
++		uk_sched_yield();
++	}
++	uk_free(pt->a, pt);
++	uk_sched_thread_exit();
++}
++
++static struct posix_timer *pt_alloc(clockid_t clockid, int notify, int signo,
++				    int tid)
++{
++	struct uk_alloc *a = uk_alloc_get_default();
++	struct posix_timer *pt;
++	int id;
++
++	for (id = 0; id < POSIX_TIMER_MAX; id++)
++		if (!timers[id])
++			break;
++	if (unlikely(id == POSIX_TIMER_MAX))
++		return NULL;
++
++	pt = uk_zalloc(a, sizeof(*pt));
++	if (unlikely(!pt))
++		return NULL;
++
++	pt->a = a;
++	pt->id = id;
++	pt->clockid = clockid;
++	pt->notify = notify;
++	pt->signo = signo;
++	pt->tid = tid;
++	/* Capture the caller's pid while still in its context */
++	pt->pid = uk_syscall_r(SYS_getpid);
++	uk_semaphore_init(&pt->ctl, 0);
++
++	pt->thread = uk_sched_thread_create(uk_sched_current(), pt_worker,
++					    pt, "posix-timer");
++	if (unlikely(!pt->thread)) {
++		uk_free(a, pt);
++		return NULL;
++	}
++
++	timers[id] = pt;
++	return pt;
++}
++
++static void pt_release(struct posix_timer *pt)
++{
++	timers[pt->id] = NULL;
++	pt->deleted = 1;
++	uk_semaphore_up(&pt->ctl); /* worker frees pt and exits */
++}
++
++static int pt_settime(struct posix_timer *pt, int flags,
++		      const struct itimerspec *new_value,
++		      struct itimerspec *old_value)
++{
++	__nsec now;
++
++	if (unlikely(!new_value))
++		return -EFAULT;
++	if (unlikely(!pt_ts_valid(&new_value->it_value) ||
++		     !pt_ts_valid(&new_value->it_interval)))
++		return -EINVAL;
++
++	now = pt_clock_now(pt->clockid);
++
++	if (old_value) {
++		pt_ns_to_ts(pt->next > now ? pt->next - now : 0,
++			    &old_value->it_value);
++		pt_ns_to_ts(pt->interval, &old_value->it_interval);
++	}
++
++	if (!new_value->it_value.tv_sec && !new_value->it_value.tv_nsec) {
++		/* Disarm */
++		pt->next = 0;
++		pt->interval = 0;
++	} else {
++		pt->next = (flags & TIMER_ABSTIME) ?
++			   pt_ts_to_ns(&new_value->it_value) :
++			   now + pt_ts_to_ns(&new_value->it_value);
++		pt->interval = pt_ts_to_ns(&new_value->it_interval);
++		pt->overrun = 0;
++	}
++
++	uk_semaphore_up(&pt->ctl); /* wake worker to pick up the new state */
++	return 0;
++}
++
++static struct posix_timer *pt_get(int id)
++{
++	if (unlikely(id < 0 || id >= POSIX_TIMER_MAX))
++		return NULL;
++	return timers[id];
++}
++
++UK_SYSCALL_R_DEFINE(int, timer_create, clockid_t, clockid,
++		    struct sigevent *__restrict, sevp,
++		    timer_t *__restrict, timerid)
++{
++	const struct uk_ksigevent *ksev = (const struct uk_ksigevent *)sevp;
++	struct posix_timer *pt;
++	int notify, signo, tid = 0;
++
++	if (unlikely(!timerid))
++		return -EFAULT;
++
++	switch (clockid) {
++	case CLOCK_REALTIME:
++	case CLOCK_REALTIME_COARSE:
++	case CLOCK_MONOTONIC:
++	case CLOCK_MONOTONIC_RAW:
++	case CLOCK_MONOTONIC_COARSE:
++	case CLOCK_BOOTTIME:
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	if (ksev) {
++		notify = ksev->sigev_notify;
++		signo = ksev->sigev_signo;
++		switch (notify) {
++		case SIGEV_NONE:
++			break;
++		case SIGEV_SIGNAL:
++		case SIGEV_THREAD_ID:
++			if (unlikely(signo <= 0 || signo >= NSIG))
++				return -EINVAL;
++			if (notify != SIGEV_SIGNAL)
++				tid = ksev->sigev_tid;
++			break;
++		default:
++			/* SIGEV_THREAD is handled entirely by the libc */
++			return -EINVAL;
++		}
++	} else {
++		notify = SIGEV_SIGNAL;
++		signo = SIGALRM;
++	}
++
++	pt = pt_alloc(clockid, notify, signo, tid);
++	if (unlikely(!pt))
++		return -EAGAIN;
++
++	/* Kernel ABI: the timer id is written back as an int */
++	*(int *)timerid = pt->id;
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, timer_delete,
++		    timer_t, timerid)
++{
++	struct posix_timer *pt = pt_get((int)(long)timerid);
++
++	if (unlikely(!pt))
++		return -EINVAL;
++
++	pt_release(pt);
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, timer_settime,
++		    timer_t, timerid,
++		    int, flags,
++		    const struct itimerspec *__restrict, new_value,
++		    struct itimerspec *__restrict, old_value)
++{
++	struct posix_timer *pt = pt_get((int)(long)timerid);
++
++	if (unlikely(!pt))
++		return -EINVAL;
++
++	return pt_settime(pt, flags, new_value, old_value);
++}
++
++UK_SYSCALL_R_DEFINE(int, timer_gettime,
++		    timer_t, timerid,
++		    struct itimerspec *, curr_value)
++{
++	struct posix_timer *pt = pt_get((int)(long)timerid);
++	__nsec now;
++
++	if (unlikely(!pt))
++		return -EINVAL;
++	if (unlikely(!curr_value))
++		return -EFAULT;
++
++	now = pt_clock_now(pt->clockid);
++	pt_ns_to_ts(pt->next > now ? pt->next - now : 0,
++		    &curr_value->it_value);
++	pt_ns_to_ts(pt->interval, &curr_value->it_interval);
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, timer_getoverrun,
++		    timer_t, timerid)
++{
++	struct posix_timer *pt = pt_get((int)(long)timerid);
++
++	if (unlikely(!pt))
++		return -EINVAL;
++
++	return pt->overrun;
++}
++
++/* ------------------------------------------------------------------------
++ * setitimer()/getitimer(): ITIMER_REAL on top of the same machinery.
++ * The libc implements alarm() via setitimer(), so this also un-stubs
++ * alarm() for applications that use it.
++ * ------------------------------------------------------------------------
++ */
++
++static struct posix_timer *itimer_real;
++
++static int itimer_real_get(struct posix_timer **ptp)
++{
++	if (!itimer_real) {
++		/* ITIMER_REAL counts wall-clock time; relative intervals
++		 * behave the same on the monotonic clock, which is immune
++		 * to clock_settime() jumps.
++		 */
++		itimer_real = pt_alloc(CLOCK_MONOTONIC, SIGEV_SIGNAL,
++				       SIGALRM, 0);
++		if (unlikely(!itimer_real))
++			return -EAGAIN;
++	}
++	*ptp = itimer_real;
++	return 0;
++}
++
++static void pt_ns_to_tv(__nsec ns, struct timeval *tv)
++{
++	tv->tv_sec = ns / POSIX_TIMER_NSEC_PER_SEC;
++	tv->tv_usec = (ns % POSIX_TIMER_NSEC_PER_SEC) / 1000;
++}
++
++UK_SYSCALL_R_DEFINE(int, setitimer, int, which,
++		    const struct itimerval *, new_value,
++		    struct itimerval *, old_value)
++{
++	struct posix_timer *pt;
++	struct itimerspec newits, oldits;
++	int rc;
++
++	if (unlikely(which != ITIMER_REAL)) {
++		/* ITIMER_VIRTUAL/ITIMER_PROF need per-thread CPU-time
++		 * accounting, which uksched does not provide.
++		 */
++		UK_WARN_STUBBED();
++		return 0;
++	}
++	if (unlikely(!new_value))
++		return -EFAULT;
++	if (unlikely(new_value->it_value.tv_usec < 0 ||
++		     new_value->it_value.tv_usec > 999999 ||
++		     new_value->it_interval.tv_usec < 0 ||
++		     new_value->it_interval.tv_usec > 999999))
++		return -EINVAL;
++
++	rc = itimer_real_get(&pt);
++	if (unlikely(rc))
++		return rc;
++
++	newits.it_value.tv_sec = new_value->it_value.tv_sec;
++	newits.it_value.tv_nsec = new_value->it_value.tv_usec * 1000;
++	newits.it_interval.tv_sec = new_value->it_interval.tv_sec;
++	newits.it_interval.tv_nsec = new_value->it_interval.tv_usec * 1000;
++
++	rc = pt_settime(pt, 0, &newits, old_value ? &oldits : NULL);
++	if (unlikely(rc))
++		return rc;
++
++	if (old_value) {
++		pt_ns_to_tv(pt_ts_to_ns(&oldits.it_value),
++			    &old_value->it_value);
++		pt_ns_to_tv(pt_ts_to_ns(&oldits.it_interval),
++			    &old_value->it_interval);
++	}
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, getitimer, int, which,
++		    struct itimerval *, curr_value)
++{
++	__nsec now;
++
++	if (unlikely(which != ITIMER_REAL)) {
++		UK_WARN_STUBBED();
++		return 0;
++	}
++	if (unlikely(!curr_value))
++		return -EFAULT;
++
++	if (!itimer_real) {
++		memset(curr_value, 0, sizeof(*curr_value));
++		return 0;
++	}
++
++	now = pt_clock_now(itimer_real->clockid);
++	pt_ns_to_tv(itimer_real->next > now ? itimer_real->next - now : 0,
++		    &curr_value->it_value);
++	pt_ns_to_tv(itimer_real->interval, &curr_value->it_interval);
++	return 0;
++}
++
++#else /* !(CONFIG_LIBUKSCHED && CONFIG_LIBUKLOCK_SEMAPHORE) */
+ 
+ UK_SYSCALL_R_DEFINE(int, timer_create, clockid_t, clockid,
+ 		    struct sigevent *__restrict, sevp,
+@@ -76,3 +539,20 @@ UK_SYSCALL_R_DEFINE(int, timer_getoverrun,
+ 	UK_WARN_STUBBED();
+ 	return -ENOTSUP;
+ }
++
++UK_SYSCALL_R_DEFINE(int, setitimer, int, which,
++		    const struct itimerval *, new_value,
++		    struct itimerval *, old_value)
++{
++	UK_WARN_STUBBED();
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, getitimer, int, which,
++		    struct itimerval *, curr_value)
++{
++	UK_WARN_STUBBED();
++	return 0;
++}
++
++#endif /* !(CONFIG_LIBUKSCHED && CONFIG_LIBUKLOCK_SEMAPHORE) */

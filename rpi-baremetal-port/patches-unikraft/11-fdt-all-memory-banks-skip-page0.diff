@@ -1,0 +1,168 @@
+diff --git a/plat/common/bootinfo_fdt.c b/plat/common/bootinfo_fdt.c
+index 8444ded..5428e20 100644
+--- a/plat/common/bootinfo_fdt.c
++++ b/plat/common/bootinfo_fdt.c
+@@ -14,62 +14,25 @@
+ 
+ #define ukplat_bootinfo_crash(s)		uk_pm_syscrash()
+ 
+-static void fdt_bootinfo_mem_mrd(struct ukplat_bootinfo *bi, void *fdtp)
++static void fdt_bootinfo_free_insert(struct ukplat_bootinfo *bi,
++				     __u64 base, __u64 end)
+ {
+ 	struct ukplat_memregion_desc mrd = {0};
+-	int prop_len, prop_min_len;
+-	__u64 mem_base, mem_sz;
+-	int naddr, nsz, nmem;
+-	const fdt32_t *regs;
+-	int rc, i;
+-
+-	nmem = fdt_node_offset_by_prop_value(fdtp, -1, "device_type",
+-					     "memory", sizeof("memory"));
+-	if (unlikely(nmem < 0))
+-		ukplat_bootinfo_crash("No memory found in DTB");
++	int rc;
+ 
+-	/* The cell sizes of "reg" are those of the parent node. Do not
+-	 * assume 2 and 2: the Raspberry Pi 4 uses 2 address cells and 1
+-	 * size cell.
++	/* Never hand out page 0: an allocation placed there returns 0, which
++	 * ukplat_memregion_alloc()'s callers take for failure. This matters on
++	 * boards whose RAM starts at physical 0 (e.g., Raspberry Pi 4/5).
+ 	 */
+-	naddr = fdt_address_cells(fdtp, fdt_parent_offset(fdtp, nmem));
+-	if (unlikely(naddr < 1 || naddr > 2))
+-		ukplat_bootinfo_crash("Could not find proper address cells!");
+-
+-	nsz = fdt_size_cells(fdtp, fdt_parent_offset(fdtp, nmem));
+-	if (unlikely(nsz < 1 || nsz > 2))
+-		ukplat_bootinfo_crash("Could not find proper size cells!");
+-
+-	/*
+-	 * The property must contain at least the start address
+-	 * and size of one bank.
+-	 * For now, we only support one memory bank: the first one.
+-	 * TODO: Support more than one memory@ node/regs/ranges properties.
+-	 */
+-	prop_len = 0;
+-	prop_min_len = (int)sizeof(fdt32_t) * (naddr + nsz);
+-	regs = fdt_getprop(fdtp, nmem, "reg", &prop_len);
+-	if (unlikely(!regs || prop_len < prop_min_len))
+-		ukplat_bootinfo_crash("Bad 'reg' property or more than one memory bank.");
+-
+-	mem_base = 0;
+-	for (i = 0; i < naddr; i++)
+-		mem_base = (mem_base << 32) | fdt32_to_cpu(regs[i]);
+-	mem_sz = 0;
+-	for (i = 0; i < nsz; i++)
+-		mem_sz = (mem_sz << 32) | fdt32_to_cpu(regs[naddr + i]);
+-	if (unlikely(!RANGE_CONTAIN(mem_base, mem_sz,
+-				    __BASE_ADDR, __END - __BASE_ADDR)))
+-		ukplat_bootinfo_crash("Image outside of RAM");
+-
+-	/* Check that we are not placed at the top of the memory region */
+-	mrd.len = __BASE_ADDR - mem_base;
+-	if (!mrd.len)
+-		goto end_mrd;
++	if (base < __PAGE_SIZE)
++		base = __PAGE_SIZE;
++	if (end <= base)
++		return;
+ 
+-	mrd.pbase = (__paddr_t)UK_PAGING_PAGE_ALIGN_DOWN(mem_base);
+-	mrd.vbase = (__vaddr_t)UK_PAGING_PAGE_ALIGN_DOWN(mem_base);
+-	mrd.pg_off = mem_base - mrd.pbase;
++	mrd.pbase = (__paddr_t)UK_PAGING_PAGE_ALIGN_DOWN(base);
++	mrd.vbase = (__vaddr_t)UK_PAGING_PAGE_ALIGN_DOWN(base);
++	mrd.pg_off = base - mrd.pbase;
++	mrd.len = end - base;
+ 	mrd.type  = UKPLAT_MEMRT_FREE;
+ 	mrd.flags = UKPLAT_MEMRF_READ | UKPLAT_MEMRF_WRITE;
+ 	mrd.pg_count = UK_PAGING_PAGE_COUNT(mrd.pg_off + mrd.len);
+@@ -77,23 +40,72 @@ static void fdt_bootinfo_mem_mrd(struct ukplat_bootinfo *bi, void *fdtp)
+ 	rc = ukplat_memregion_list_insert(&bi->mrds, &mrd);
+ 	if (unlikely(rc < 0))
+ 		ukplat_bootinfo_crash("Could not add free memory descriptor");
++}
+ 
+-end_mrd:
+-	/* Check that we are not placed at the end of the memory region */
+-	mrd.len   = mem_base + mem_sz - __END;
+-	if (!mrd.len)
+-		return;
++/* Add every bank of every memory node as free memory, minus the image.
++ * Firmware often splits RAM into several banks (the Raspberry Pi 5 reports
++ * 0-0x3fc00000, 0x40000000-4GiB and 4GiB-8GiB), so taking only the first
++ * one would leave most of it unused. What lies outside the boot page tables
++ * is dropped later by ukplat_mem_init().
++ */
++static void fdt_bootinfo_mem_mrd(struct ukplat_bootinfo *bi, void *fdtp)
++{
++	int naddr, nsz, nmem, prop_len, tuple, i, j;
++	__u64 mem_base, mem_sz, mem_end;
++	const fdt32_t *regs;
++	int image_in_ram = 0;
++
++	for (nmem = fdt_node_offset_by_prop_value(fdtp, -1, "device_type",
++						  "memory", sizeof("memory"));
++	     nmem >= 0;
++	     nmem = fdt_node_offset_by_prop_value(fdtp, nmem, "device_type",
++						  "memory", sizeof("memory"))) {
++		/* The cell sizes of "reg" are those of the parent node. Do
++		 * not assume 2 and 2: the Raspberry Pi 4 uses 2 address cells
++		 * and 1 size cell.
++		 */
++		naddr = fdt_address_cells(fdtp, fdt_parent_offset(fdtp, nmem));
++		if (unlikely(naddr < 1 || naddr > 2))
++			ukplat_bootinfo_crash("Could not find proper address cells!");
++
++		nsz = fdt_size_cells(fdtp, fdt_parent_offset(fdtp, nmem));
++		if (unlikely(nsz < 1 || nsz > 2))
++			ukplat_bootinfo_crash("Could not find proper size cells!");
++
++		regs = fdt_getprop(fdtp, nmem, "reg", &prop_len);
++		if (!regs)
++			continue;
+ 
+-	mrd.pbase = (__paddr_t)UK_PAGING_PAGE_ALIGN_DOWN(__END);
+-	mrd.vbase = (__vaddr_t)UK_PAGING_PAGE_ALIGN_DOWN(__END);
+-	mrd.pg_off = __END - mrd.pbase;
+-	mrd.type  = UKPLAT_MEMRT_FREE;
+-	mrd.flags = UKPLAT_MEMRF_READ | UKPLAT_MEMRF_WRITE;
+-	mrd.pg_count = UK_PAGING_PAGE_COUNT(mrd.pg_off + mrd.len);
++		tuple = naddr + nsz;
++		for (i = 0; (i + 1) * tuple * (int)sizeof(fdt32_t) <= prop_len;
++		     i++) {
++			const fdt32_t *r = regs + i * tuple;
++
++			mem_base = 0;
++			for (j = 0; j < naddr; j++)
++				mem_base = (mem_base << 32) | fdt32_to_cpu(r[j]);
++			mem_sz = 0;
++			for (j = 0; j < nsz; j++)
++				mem_sz = (mem_sz << 32) |
++					 fdt32_to_cpu(r[naddr + j]);
++			if (!mem_sz)
++				continue;
++			mem_end = mem_base + mem_sz;
++
++			if (RANGE_CONTAIN(mem_base, mem_sz, __BASE_ADDR,
++					  __END - __BASE_ADDR)) {
++				image_in_ram = 1;
++				fdt_bootinfo_free_insert(bi, mem_base,
++							 __BASE_ADDR);
++				fdt_bootinfo_free_insert(bi, __END, mem_end);
++			} else {
++				fdt_bootinfo_free_insert(bi, mem_base, mem_end);
++			}
++		}
++	}
+ 
+-	rc = ukplat_memregion_list_insert(&bi->mrds, &mrd);
+-	if (unlikely(rc < 0))
+-		ukplat_bootinfo_crash("Could not add free memory descriptor");
++	if (unlikely(!image_in_ram))
++		ukplat_bootinfo_crash("Image outside of RAM");
+ }
+ 
+ static void fdt_bootinfo_rsv_insert(struct ukplat_bootinfo *bi, void *fdtp,

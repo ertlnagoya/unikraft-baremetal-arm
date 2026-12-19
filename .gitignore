@@ -1,0 +1,99 @@
+# Working copy of Unikraft and build artifacts (created by setup-workdir.sh and build.sh)
+rpi-baremetal-port/workdir/
+rpi-baremetal-port/build-artifacts/
+*.dbg
+# Source archives kept for all ports (tools/fetch-lib-sources.sh)
+downloads/
+.DS_Store
+# rpi-sqlite-port: build, artifacts, fetched SQLite sources (fetch-sources.sh), native version
+rpi-sqlite-port/build/
+rpi-sqlite-port/build-artifacts/
+rpi-sqlite-port/native/
+rpi-sqlite-port/src/sqlite3.c
+rpi-sqlite-port/src/sqlite3.h
+rpi-sqlite-port/src/speedtest1.c
+# mac-vz-port: vzboot build artifacts (created by build.sh)
+mac-vz-port/bin/
+rpi-baremetal-port/native/
+# rpi-net-port: build and artifacts (created by build.sh)
+rpi-net-port/build/
+rpi-net-port/build-artifacts/
+# rpi-baremetal-port/tools: TCG plugin built by insn-profile.sh
+rpi-baremetal-port/tools/*.so
+# rpi-sqlite-port/tools: LD_PRELOAD shim built from maintime.c (gcc -shared, see its header)
+rpi-sqlite-port/tools/*.so
+rpi-net-port/native/rpinet
+# mcu-m4-port: working copy of Unikraft and artifacts (created by setup-workdir.sh and build.sh)
+mcu-m4-port/workdir/
+mcu-m4-port/build-artifacts/
+# TF-A source checkouts (created by rpi-baremetal-port/tfa/build.sh)
+rpi-baremetal-port/tfa/work/
+# rpi-redis-port: build, artifacts, and the link build.sh points at redis-port/src inside Docker
+rpi-redis-port/build/
+rpi-redis-port/build-artifacts/
+rpi-redis-port/libredis/src
+rpi-redis-port/native/
+# rpi-sd-port: build and artifacts (created by build.sh)
+rpi-sd-port/build/
+rpi-sd-port/build-artifacts/
+# rpi-memcached-port, rpi-lighttpd-port, rpi-haproxy-port, rpi-dnsmasq-port: build, artifacts, the links build.sh points into Docker, the generated initrd
+rpi-memcached-port/build/
+rpi-memcached-port/build-artifacts/
+rpi-memcached-port/initrd.cpio
+rpi-lighttpd-port/build/
+rpi-lighttpd-port/build-artifacts/
+rpi-lighttpd-port/initrd.cpio
+rpi-haproxy-port/build/
+rpi-haproxy-port/build-artifacts/
+rpi-haproxy-port/initrd.cpio
+rpi-dnsmasq-port/build/
+rpi-dnsmasq-port/build-artifacts/
+rpi-dnsmasq-port/initrd.cpio
+rpi-memcached-port/libmemcached/src
+rpi-lighttpd-port/liblighttpd/src
+rpi-lighttpd-port/liblighttpd/src-glue
+rpi-haproxy-port/libhaproxy/src
+rpi-haproxy-port/libhaproxy/src-glue
+rpi-dnsmasq-port/libdnsmasq/src
+rpi-dnsmasq-port/libdnsmasq/shim
+rpi-memcached-port/native/
+rpi-lighttpd-port/native/
+rpi-haproxy-port/native/
+rpi-dnsmasq-port/native/
+# rpi-vfs-port: build, artifacts, native build
+rpi-vfs-port/build/
+rpi-vfs-port/build-artifacts/
+rpi-vfs-port/native/
+# tools/pse51-check/app: build and artifacts (created by build.sh)
+tools/pse51-check/app/build/
+tools/pse51-check/app/build-artifacts/
+# Public tree: base tree (tools/setup-base.sh), QEMU logs, the export report
+/base/
+**/evidence/*
+!**/evidence/README.md
+EXPORT-REPORT.txt
+# Application sources downloaded by app-ports/fetch-sources.sh (the files the ports keep are tracked)
+app-ports/*/src/.fetched
+rpi-baremetal-port/dtb/bcm2711-rpi-4-b.dtb
+# Application sources: everything that app-ports/fetch-sources.sh adds; the port's own files follow
+app-ports/*/src/**
+!app-ports/*/src/**/
+!app-ports/dnsmasq-port/src/SOURCES.pin
+!app-ports/haproxy-port/src/SOURCES.pin
+!app-ports/lighttpd-port/src/SOURCES.pin
+!app-ports/memcached-port/src/libevent/SOURCES.pin
+!app-ports/memcached-port/src/libevent/evconfig-private.h
+!app-ports/memcached-port/src/libevent/event-config.h
+!app-ports/memcached-port/src/libevent/include/event2/event-config.h
+!app-ports/memcached-port/src/memcached/SOURCES.pin
+!app-ports/memcached-port/src/memcached/config.h
+!app-ports/memcached-port/src/memcached/xxhash.h
+!app-ports/nginx-port/src/SOURCES.pin
+!app-ports/nginx-port/src/autoconf/ngx_auto_config.h
+!app-ports/nginx-port/src/autoconf/ngx_auto_headers.h
+!app-ports/nginx-port/src/autoconf/ngx_modules.c
+!app-ports/nginx-port/src/core/ngx_cycle.c
+!app-ports/nginx-port/src/os/unix/ngx_errno.c
+!app-ports/nginx-port/src/os/unix/ngx_linux_init.c
+!app-ports/redis-port/src/SOURCES.pin
+!app-ports/redis-port/src/release.h

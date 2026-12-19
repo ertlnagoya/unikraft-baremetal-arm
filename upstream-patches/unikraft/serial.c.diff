@@ -1,0 +1,18 @@
+--- /dev/fd/60	2026-05-08 07:31:48.555001647 +0000
++++ /tmp/uk-workspace/unikraft/lib/posix-tty/serial.c	2026-05-08 07:23:09.094001400 +0000
+@@ -90,7 +90,7 @@
+ 	return 0;
+ }
+ 
+-uk_rootfs_initcall_prio(init_tty_cons, 0x0, UK_PRIO_AFTER(UK_FS_PRIO_FSAVAIL));
++uk_rootfs_initcall_prio(init_tty_cons, 0x0, 3); /* WA cyclictest port: AFTER(FSAVAIL=2)=3 */
+ #else /* !CONFIG_LIBUKFS_DEVFS */
+ static int init_tty_cons(struct uk_init_ctx *ictx __unused)
+ {
+@@ -168,5 +168,5 @@
+ 	return 0;
+ }
+ 
+-uk_rootfs_initcall_prio(init_tty_cons, 0x0, UK_FS_PRIO_FSAVAIL);
++uk_rootfs_initcall_prio(init_tty_cons, 0x0, 2); /* WA cyclictest port: FSAVAIL=2 */
+ #endif /* !CONFIG_LIBUKFS_DEVFS */

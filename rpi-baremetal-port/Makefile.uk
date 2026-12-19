@@ -1,0 +1,39 @@
+################################################################################
+# rpihello — minimal boot of Raspberry Pi 4/5 bare metal (P1)
+################################################################################
+
+$(eval $(call addlib_s,apprpihello,$(CONFIG_APPRPIHELLO)))
+
+APPRPIHELLO_SRCS-y += $(APPRPIHELLO_BASE)/main.c
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_RP1PROBE) += $(APPRPIHELLO_BASE)/rp1probe.c
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_SDPROBE) += $(APPRPIHELLO_BASE)/sdprobe.c
+# sdprobe also uses the watchdog and the UART0 output of ../rpi-net-port (build.sh mounts it at /net): a stall is reset
+# after 15 s and comes back to Linux by itself, and the steps can be watched on UART0 (tryboot.txt needs pciex4_reset=0)
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_SDPROBE) += /net/rpiwdt.c /net/rpiuart0.c
+# rpisd.c: read-only SD card block device, and its test, with the same watchdog and UART0 output
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_RPISD) += $(APPRPIHELLO_BASE)/rpisd.c $(APPRPIHELLO_BASE)/rpisd-test.c
+ifneq ($(CONFIG_APPRPIHELLO_SDPROBE),y)
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_RPISD) += /net/rpiwdt.c /net/rpiuart0.c
+endif
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_MBOXCLK) += $(APPRPIHELLO_BASE)/mboxclk.c
+ifneq ($(CONFIG_APPRPIHELLO_MBOXCLK),y)
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_MBOX_ARMMAX) += $(APPRPIHELLO_BASE)/mboxclk.c
+endif
+ifneq ($(CONFIG_APPRPIHELLO_MBOXCLK)$(CONFIG_APPRPIHELLO_MBOX_ARMMAX),)
+else
+APPRPIHELLO_SRCS-$(CONFIG_APPRPIHELLO_BENCH_DRAMMIX) += $(APPRPIHELLO_BASE)/mboxclk.c
+endif
+# rp1probe.c gets the DTB with ukplat_bootinfo_get() (uses the plat/common headers, like the drivers)
+APPRPIHELLO_CINCLUDES-$(CONFIG_APPRPIHELLO_RP1PROBE) += -I$(UK_PLAT_COMMON_BASE)/include
+ifneq ($(CONFIG_APPRPIHELLO_TICK_HZ),0)
+ifneq ($(CONFIG_APPRPIHELLO_RP1PROBE),y)
+# include/tick.h reads the DT through the boot info
+APPRPIHELLO_CINCLUDES-$(CONFIG_APPRPIHELLO_BENCH_WRPLACE) += -I$(UK_PLAT_COMMON_BASE)/include
+APPRPIHELLO_CINCLUDES-$(CONFIG_APPRPIHELLO_BENCH_PWSTEPS) += -I$(UK_PLAT_COMMON_BASE)/include
+endif
+endif
+APPRPIHELLO_CINCLUDES-y += -I$(APPRPIHELLO_BASE)/include -I$(APPRPIHELLO_BASE)
+
+# Spread the default heap over the Pi 5 DRAM regions (ARM_NATIVE_BENCHMARK §4.10)
+APPRPIHELLO_SRCS-$(CONFIG_RPI_HEAPSPREAD) += $(APPRPIHELLO_BASE)/heapspread.c
+APPRPIHELLO_CINCLUDES-$(CONFIG_RPI_HEAPSPREAD) += -I$(APPRPIHELLO_BASE)/include

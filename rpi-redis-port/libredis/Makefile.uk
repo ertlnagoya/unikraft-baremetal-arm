@@ -1,0 +1,3 @@
+# rpi-redis-port/libredis: the Redis source list and flags come from redis-port/Makefile.uk as is (only Config.uk is replaced).
+# build.sh places redis-port at /rp inside Docker and makes src a link to /rp/src (so it is read as APPREDIS_BASE/src)
+include /rp/Makefile.uk

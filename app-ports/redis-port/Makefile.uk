@@ -1,0 +1,229 @@
+################################################################################
+# redis-server + vendored deps (lua / hiredis / hdr_histogram / fpconv) for Unikraft
+################################################################################
+
+$(eval $(call addlib_s,appredis,$(CONFIG_APPREDIS)))
+
+REDIS_DIR := $(APPREDIS_BASE)/src
+LUA_DIR   := $(REDIS_DIR)/deps/lua/src
+HIREDIS_DIR := $(REDIS_DIR)/deps/hiredis
+HDR_DIR   := $(REDIS_DIR)/deps/hdr_histogram
+FPCONV_DIR := $(REDIS_DIR)/deps/fpconv
+
+# === Redis core (REDIS_SERVER_OBJ from upstream Makefile) ====================
+# Excluded vs upstream:
+#   tls.c           — no TLS
+#   sentinel.c      — Redis Sentinel needs cluster bus (will skip Sentinel mode)
+APPREDIS_SRCS-y += $(REDIS_DIR)/threads_mngr.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/adlist.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/quicklist.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/ae.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/anet.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/dict.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/ebuckets.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/mstr.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/kvstore.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/server.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/sds.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/zmalloc.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/lzf_c.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/lzf_d.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/pqsort.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/zipmap.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/sha1.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/ziplist.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/release.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/networking.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/util.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/object.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/db.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/replication.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/rdb.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/t_string.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/t_list.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/t_set.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/t_zset.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/t_hash.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/config.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/aof.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/pubsub.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/multi.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/debug.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/sort.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/intset.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/syncio.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/cluster.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/cluster_legacy.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/crc16.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/endianconv.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/slowlog.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/eval.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/bio.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/rio.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/rand.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/memtest.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/syscheck.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/crcspeed.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/crc64.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/bitops.c
+# tls.c is intentionally omitted (no TLS)
+# sentinel.c — keep, it has stub mode when sentinel-mode flag is off
+APPREDIS_SRCS-y += $(REDIS_DIR)/sentinel.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/notify.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/setproctitle.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/blocked.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/hyperloglog.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/latency.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/sparkline.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/redis-check-rdb.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/redis-check-aof.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/geo.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/lazyfree.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/module.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/evict.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/expire.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/geohash.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/geohash_helper.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/childinfo.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/defrag.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/siphash.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/rax.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/t_stream.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/listpack.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/localtime.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/lolwut.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/lolwut5.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/lolwut6.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/acl.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/tracking.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/socket.c
+# tls.c IS included so that `RedisRegisterConnectionTypeTLS` resolves to the
+# stub branch (`#else /* USE_OPENSSL */`). USE_OPENSSL=0 keeps the OpenSSL
+# headers out of the picture.
+APPREDIS_SRCS-y += $(REDIS_DIR)/tls.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/sha256.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/timeout.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/setcpuaffinity.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/monotonic.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/mt19937-64.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/resp_parser.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/call_reply.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/script_lua.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/script.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/functions.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/function_lua.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/commands.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/strl.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/connection.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/unix.c
+APPREDIS_SRCS-y += $(REDIS_DIR)/logreqres.c
+
+# === Lua 5.1 (vendored at deps/lua/src) =====================================
+# Upstream Makefile builds: lapi lcode ldebug ldo ldump lfunc lgc llex
+#   lmem lobject lopcodes lparser lstate lstring ltable ltm lundump lvm
+#   lzio lauxlib lbaselib ldblib liolib lmathlib loslib lstrlib ltablib
+#   loadlib linit lua_cjson lua_struct lua_cmsgpack lua_bit fpconv strbuf
+APPREDIS_SRCS-y += $(LUA_DIR)/lapi.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lcode.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ldebug.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ldo.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ldump.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lfunc.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lgc.c
+APPREDIS_SRCS-y += $(LUA_DIR)/llex.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lmem.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lobject.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lopcodes.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lparser.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lstate.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lstring.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ltable.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ltm.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lundump.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lvm.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lzio.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lauxlib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lbaselib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ldblib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/liolib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lmathlib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/loslib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lstrlib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/ltablib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/loadlib.c
+APPREDIS_SRCS-y += $(LUA_DIR)/linit.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lua_cjson.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lua_struct.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lua_cmsgpack.c
+APPREDIS_SRCS-y += $(LUA_DIR)/lua_bit.c
+APPREDIS_SRCS-y += $(LUA_DIR)/fpconv.c
+APPREDIS_SRCS-y += $(LUA_DIR)/strbuf.c
+
+# === hiredis (vendored) ======================================================
+# Used by syncio.c / replication; we keep the basics.
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/alloc.c
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/async.c
+# Unikraft's source registration uses basename only, so deps/hiredis/dict.c
+# and deps/hiredis/sds.c collide with src/dict.c and src/sds.c. Use copies
+# named hi_dict.c / hi_sds.c (verbatim copies, contents identical) instead.
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/hi_dict.c
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/hiredis.c
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/net.c
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/read.c
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/hi_sds.c
+APPREDIS_SRCS-y += $(HIREDIS_DIR)/sockcompat.c
+
+# === hdr_histogram ===========================================================
+# Redirect hdr_histogram's HDR_MALLOC_INCLUDE to the vendored hdr_redis_malloc.h
+# (which routes alloc through Redis's zmalloc).
+APPREDIS_SRCS-y += $(HDR_DIR)/hdr_histogram.c
+APPREDIS_CFLAGS-y += -DHDR_MALLOC_INCLUDE='"hdr_redis_malloc.h"'
+
+# === fpconv ==================================================================
+APPREDIS_SRCS-y += $(FPCONV_DIR)/fpconv_dtoa.c
+
+# === Include paths (CINCLUDES, Unikraft convention) ===============================
+APPREDIS_CINCLUDES-y += -I$(REDIS_DIR)
+APPREDIS_CINCLUDES-y += -I$(LUA_DIR)
+APPREDIS_CINCLUDES-y += -I$(HIREDIS_DIR)
+APPREDIS_CINCLUDES-y += -I$(HDR_DIR)
+APPREDIS_CINCLUDES-y += -I$(FPCONV_DIR)
+
+# === Compilation flags =======================================================
+APPREDIS_CFLAGS-y += -D_GNU_SOURCE
+APPREDIS_CFLAGS-y += -DHAVE_CONFIG_H
+# Unikraft + musl does not expose <stdatomic.h>. Pretend the toolchain has no
+# C11 atomics so atomicvar.h falls through to the __atomic_* compiler-builtin
+# path (which doesn't need a header).
+APPREDIS_CFLAGS-y += -D__STDC_NO_ATOMICS__
+# Tell Lua we are POSIX (enables popen etc); we'll see what musl actually has
+APPREDIS_CFLAGS-y += -DLUA_USE_POSIX
+# Tell Redis: malloc allocator = libc (no jemalloc / tcmalloc).
+# Redis sources use `#ifdef USE_*` (defined-only), so we must NOT define these
+# at all — `#define USE_X 0` would still trigger the wrong branch (same trap
+# as memcached's HAVE_X 0). Leave undefined.
+# (Intentionally no -DUSE_TCMALLOC, no -DUSE_JEMALLOC.)
+# Tell Redis: no openssl/tls
+APPREDIS_CFLAGS-y += -DUSE_OPENSSL=0 -DBUILD_TLS=0
+# Tell Redis: no systemd
+APPREDIS_CFLAGS-y += -UHAVE_LIBSYSTEMD
+# Backtrace: do NOT define HAVE_BACKTRACE at all. Redis sources test
+# `#ifdef HAVE_BACKTRACE`, so any `#define HAVE_BACKTRACE 0` would still
+# enable the (broken) include of <execinfo.h>. config.h leaves it undefined
+# because Unikraft passes `-U __linux__` and `-U __APPLE__` is also unset.
+# Tell Redis: build_id for `INFO`
+APPREDIS_CFLAGS-y += -DREDIS_STATIC=
+# Relax warnings (Redis upstream builds with -Wall -W -Wno-missing-field-initializers
+# and we will inevitably hit musl-specific ones)
+APPREDIS_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPREDIS_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPREDIS_CFLAGS-y += -Wno-unused-function -Wno-unused-label
+APPREDIS_CFLAGS-y += -Wno-format -Wno-format-security
+APPREDIS_CFLAGS-y += -Wno-implicit-function-declaration
+APPREDIS_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+APPREDIS_CFLAGS-y += -Wno-deprecated-declarations
+APPREDIS_CFLAGS-y += -Wno-pointer-sign -Wno-discarded-qualifiers
+APPREDIS_CFLAGS-y += -Wno-incompatible-pointer-types
+APPREDIS_CFLAGS-y += -Wno-pointer-arith
+APPREDIS_CFLAGS-y += -Wno-stringop-truncation
+APPREDIS_CFLAGS-y += -Wno-array-bounds

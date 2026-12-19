@@ -1,0 +1,19 @@
+diff --git a/drivers/firmware/ukpsci/psci.c b/drivers/firmware/ukpsci/psci.c
+index a22aa1c..c5bd496 100644
+--- a/drivers/firmware/ukpsci/psci.c
++++ b/drivers/firmware/ukpsci/psci.c
+@@ -200,6 +200,14 @@ static int psci_register_pm_ops(struct ukplat_bootinfo *bi)
+ 	int rc;
+ 
+ 	rc = uk_psci_init(bi);
++	if (rc == -ENOENT) {
++		/* Not fatal: bare-metal firmware may not implement PSCI
++		 * (e.g., the Raspberry Pi 4's spin-table stub). Halting and
++		 * restarting then fall back to the default PM behavior.
++		 */
++		uk_pr_warn("No PSCI firmware found, power management unavailable\n");
++		return 0;
++	}
+ 	if (unlikely(rc))
+ 		return rc;
+ 

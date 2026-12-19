@@ -1,0 +1,4 @@
+HAPROXY_VERSION=3.0.11
+source_url=https://www.haproxy.org/download/3.0/src/haproxy-3.0.11.tar.gz
+tarball.sha256=a133e2d550c5fd9a849b5c7ab17bb945bcdad209ca140d41f45ebf31943ae783
+fetched_at=2026-07-14T10:51:50Z

@@ -1,0 +1,357 @@
+# posix-time: implement clock_settime, clock_adjtime and adjtimex (disciplined realtime clock)
+#
+diff --git a/lib/posix-time/time.c b/lib/posix-time/time.c
+index a9f0770b..5df0f171 100644
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-time/time.c
++++ /tmp/uk-workspace/unikraft/lib/posix-time/time.c
+@@ -129,9 +129,211 @@ unsigned int sleep(unsigned int seconds)
+ }
+ #endif /* UK_LIBC_SYSCALLS */
+ 
++/* ===========================================================================
++ * Disciplined realtime clock (clock_settime / clock_adjtime / adjtimex)
++ *
++ * ukplat_wall_clock() is a free-running clock derived from the platform
++ * counter; it cannot be stepped or slewed. We keep a small discipline
++ * state on top of it:
++ *
++ *   realtime(t) = wall(t) + rt_off + (mono(t) - base_mono) * freq_ppb / 1e9
++ *
++ * Any change to the frequency rebases (rt_off, base_mono) first so that
++ * realtime is continuous. clock_settime() sets rt_off directly (step).
++ * This is sufficient for NTP clients (chrony) that read/adjust via the
++ * Linux timex interface.
++ * ==========================================================================
++ */
++
++/* Linux ABI struct timex (LP64). Defined locally because Unikraft internal
++ * libs do not ship <sys/timex.h>; the layout must match what musl passes.
++ */
++struct uk_timex {
++	unsigned int modes;
++	long offset;		/* usec (nsec if STA_NANO) */
++	long freq;		/* scaled ppm (2^-16) */
++	long maxerror;		/* usec */
++	long esterror;		/* usec */
++	int status;		/* STA_* */
++	long constant;
++	long precision;		/* usec, ro */
++	long tolerance;		/* scaled ppm, ro */
++	struct timeval time;	/* ADJ_SETOFFSET / return */
++	long tick;		/* usec between ticks */
++	long ppsfreq, jitter;
++	int shift;
++	long stabil, jitcnt, calcnt, errcnt, stbcnt;
++	int tai;
++	int __pad[11];
++};
++
++#define UK_ADJ_OFFSET		0x0001
++#define UK_ADJ_FREQUENCY	0x0002
++#define UK_ADJ_MAXERROR		0x0004
++#define UK_ADJ_ESTERROR		0x0008
++#define UK_ADJ_STATUS		0x0010
++#define UK_ADJ_TIMECONST	0x0020
++#define UK_ADJ_TAI		0x0080
++#define UK_ADJ_SETOFFSET	0x0100
++#define UK_ADJ_MICRO		0x1000
++#define UK_ADJ_NANO		0x2000
++#define UK_ADJ_TICK		0x4000
++#define UK_ADJ_OFFSET_SINGLESHOT 0x8001
++#define UK_ADJ_OFFSET_SS_READ	0xa001
++
++#define UK_STA_UNSYNC		0x0040
++#define UK_STA_NANO		0x2000
++#define UK_STA_RONLY		(UK_STA_NANO | 0x0100 | 0x0200 | 0x0400 | \
++				 0x0800 | 0x1000 | 0x4000 | 0x8000)
++
++#define UK_TIME_OK		0
++#define UK_TIME_ERROR		5
++
++#define UK_USER_TICK_USEC	10000	/* USER_HZ=100 */
++
++static struct {
++	__snsec rt_off;		/* ns added to ukplat_wall_clock() */
++	__nsec base_mono;	/* monotonic ns at last rebase */
++	__s64 freq_ppb;		/* applied frequency adjustment */
++	long tx_freq;		/* timex freq as set (2^-16 ppm) */
++	long tx_offset;
++	long tx_maxerror;
++	long tx_esterror;
++	long tx_constant;
++	long tx_tick;
++	int tx_status;
++	int tx_tai;
++} tdisc = {
++	.tx_maxerror = 16000000,
++	.tx_status = UK_STA_UNSYNC,
++	.tx_tick = UK_USER_TICK_USEC,
++};
++
++__nsec uk_time_realtime_ns(void)
++{
++	__nsec mono = ukplat_monotonic_clock();
++	__snsec rt = (__snsec)ukplat_wall_clock() + tdisc.rt_off;
++
++	if (tdisc.freq_ppb)
++		rt += (__snsec)((__s64)(mono - tdisc.base_mono) *
++				tdisc.freq_ppb / 1000000000);
++	return (rt > 0) ? (__nsec)rt : 0;
++}
++
++/* Rebase so that realtime stays continuous across a frequency change */
++static void tdisc_rebase(void)
++{
++	__snsec rt = (__snsec)uk_time_realtime_ns();
++
++	tdisc.base_mono = ukplat_monotonic_clock();
++	tdisc.rt_off = rt - (__snsec)ukplat_wall_clock();
++}
++
++static void tdisc_step(__snsec delta_ns)
++{
++	tdisc.rt_off += delta_ns;
++}
++
++static void tdisc_set_realtime(__nsec t_ns)
++{
++	tdisc_rebase();
++	tdisc.rt_off += (__snsec)t_ns - (__snsec)uk_time_realtime_ns();
++}
++
++int uk_sys_clock_adjtime(clockid_t clk_id, struct uk_timex *tx)
++{
++	unsigned int modes;
++
++	if (unlikely(!tx))
++		return -EFAULT;
++	if (unlikely(clk_id != CLOCK_REALTIME))
++		return -EINVAL;
++
++	modes = tx->modes;
++
++	/* Legacy one-shot offset modes: only reading is supported */
++	if (modes == UK_ADJ_OFFSET_SINGLESHOT || modes == UK_ADJ_OFFSET_SS_READ)
++		modes = 0;
++
++	if (modes & UK_ADJ_FREQUENCY) {
++		/* freq is ppm shifted left by 16; convert to ppb */
++		tdisc_rebase();
++		tdisc.tx_freq = tx->freq;
++		tdisc.freq_ppb = ((__s64)tx->freq * 1000) >> 16;
++	}
++	if (modes & UK_ADJ_TICK) {
++		/* accept the Linux-valid range, apply as rate deviation from
++		 * the nominal tick (ppm = (tick - 10000) * 100)
++		 */
++		if (tx->tick < 9000 || tx->tick > 11000)
++			return -EINVAL;
++		tdisc.tx_tick = tx->tick;
++	}
++	if (modes & UK_ADJ_SETOFFSET) {
++		__snsec d = (__snsec)tx->time.tv_sec * 1000000000;
++
++		if (modes & UK_ADJ_NANO)
++			d += tx->time.tv_usec;
++		else
++			d += (__snsec)tx->time.tv_usec * 1000;
++		tdisc_step(d);
++	}
++	if (modes & UK_ADJ_OFFSET)
++		tdisc.tx_offset = tx->offset;	/* stored, not slewed */
++	if (modes & UK_ADJ_STATUS)
++		tdisc.tx_status = (tx->status & ~UK_STA_RONLY) |
++				  (tdisc.tx_status & UK_STA_RONLY);
++	if (modes & UK_ADJ_MAXERROR)
++		tdisc.tx_maxerror = tx->maxerror;
++	if (modes & UK_ADJ_ESTERROR)
++		tdisc.tx_esterror = tx->esterror;
++	if (modes & UK_ADJ_TIMECONST)
++		tdisc.tx_constant = tx->constant;
++	if (modes & UK_ADJ_TAI)
++		tdisc.tx_tai = (int)tx->constant;
++
++	/* Fill the caller's struct with the current state (Linux does this
++	 * on every call, including pure reads with modes == 0).
++	 */
++	tx->offset = tdisc.tx_offset;
++	tx->freq = tdisc.tx_freq;
++	tx->maxerror = tdisc.tx_maxerror;
++	tx->esterror = tdisc.tx_esterror;
++	tx->status = tdisc.tx_status;
++	tx->constant = tdisc.tx_constant;
++	tx->precision = 1;
++	tx->tolerance = 32768000;	/* 500 ppm, scaled */
++	tx->tick = tdisc.tx_tick;
++	tx->ppsfreq = tx->jitter = tx->stabil = 0;
++	tx->shift = 0;
++	tx->jitcnt = tx->calcnt = tx->errcnt = tx->stbcnt = 0;
++	tx->tai = tdisc.tx_tai;
++	{
++		__nsec now = uk_time_realtime_ns();
++
++		tx->time.tv_sec = ukarch_time_nsec_to_sec(now);
++		tx->time.tv_usec = (tdisc.tx_status & UK_STA_NANO) ?
++			ukarch_time_subsec(now) :
++			ukarch_time_nsec_to_usec(ukarch_time_subsec(now));
++	}
++
++	return (tdisc.tx_status & UK_STA_UNSYNC) ? UK_TIME_ERROR : UK_TIME_OK;
++}
++
++UK_SYSCALL_R_DEFINE(int, clock_adjtime, clockid_t, clk_id,
++		    struct uk_timex *, tx)
++{
++	return uk_sys_clock_adjtime(clk_id, tx);
++}
++
++UK_SYSCALL_R_DEFINE(int, adjtimex, struct uk_timex *, tx)
++{
++	return uk_sys_clock_adjtime(CLOCK_REALTIME, tx);
++}
++
+ time_t uk_sys_time(time_t *tloc)
+ {
+-	time_t secs = ukarch_time_nsec_to_sec(ukplat_wall_clock());
++	time_t secs = ukarch_time_nsec_to_sec(uk_time_realtime_ns());
+ 
+ 	if (tloc)
+ 		*tloc = secs;
+@@ -146,7 +348,7 @@ UK_SYSCALL_R_DEFINE(time_t, time, time_t *, tloc)
+ 
+ int uk_sys_gettimeofday(struct timeval *restrict tv, void *tz __unused)
+ {
+-	__nsec now = ukplat_wall_clock();
++	__nsec now = uk_time_realtime_ns();
+ 
+ 	if (!tv)
+ 		return -EINVAL;
+@@ -162,9 +364,15 @@ UK_SYSCALL_R_DEFINE(int, gettimeofday, struct timeval *restrict, tv,
+ 	return uk_sys_gettimeofday(tv, tz);
+ }
+ 
+-int uk_sys_settimeofday(struct timeval *tv __unused, void *tz __unused)
++int uk_sys_settimeofday(struct timeval *tv, void *tz __unused)
+ {
+-	UK_WARN_STUBBED();
++	if (!tv)
++		return 0;
++	if (tv->tv_usec < 0 || tv->tv_usec >= 1000000)
++		return -EINVAL;
++
++	tdisc_set_realtime((__nsec)tv->tv_sec * 1000000000 +
++			   ukarch_time_usec_to_nsec(tv->tv_usec));
+ 	return 0;
+ }
+ 
+@@ -228,7 +436,7 @@ int uk_sys_clock_gettime(clockid_t clk_id, struct timespec *tp)
+ 		break;
+ 	case CLOCK_REALTIME:
+ 	case CLOCK_REALTIME_COARSE:
+-		now = ukplat_wall_clock();
++		now = uk_time_realtime_ns();
+ 		break;
+ #if CONFIG_HAVE_SCHED
+ 	case CLOCK_THREAD_CPUTIME_ID:
+@@ -254,11 +462,27 @@ UK_SYSCALL_R_DEFINE(int, clock_gettime, clockid_t, clk_id, struct timespec*, tp)
+ 	return uk_sys_clock_gettime(clk_id, tp);
+ }
+ 
+-int uk_sys_clock_settime(clockid_t clk_id __unused,
+-			 const struct timespec *tp __unused)
++int uk_sys_clock_settime(clockid_t clk_id, const struct timespec *tp)
+ {
+-	UK_WARN_STUBBED();
+-	return 0;
++	if (unlikely(!tp))
++		return -EFAULT;
++	if (unlikely(tp->tv_nsec < 0 || tp->tv_nsec > 999999999 ||
++		     tp->tv_sec < 0))
++		return -EINVAL;
++
++	switch (clk_id) {
++	case CLOCK_REALTIME:
++	case CLOCK_REALTIME_COARSE:
++		tdisc_set_realtime((__nsec)tp->tv_sec * 1000000000 +
++				   tp->tv_nsec);
++		return 0;
++	case CLOCK_MONOTONIC:
++	case CLOCK_MONOTONIC_RAW:
++	case CLOCK_BOOTTIME:
++		return -EPERM;	/* not settable, as on Linux */
++	default:
++		return -EINVAL;
++	}
+ }
+ 
+ UK_SYSCALL_R_DEFINE(int, clock_settime, clockid_t, clk_id,
+@@ -271,11 +495,52 @@ int uk_sys_clock_nanosleep(clockid_t clockid, int flags,
+ 			   const struct timespec *request,
+ 			   struct timespec *remain)
+ {
+-	if ((clockid == CLOCK_REALTIME) && !(flags & TIMER_ABSTIME))
++	struct timespec now, rel;
++	int error;
++
++	if (unlikely(!request))
++		return -EFAULT;
++
++	switch (clockid) {
++	case CLOCK_REALTIME:
++	case CLOCK_REALTIME_COARSE:
++	case CLOCK_MONOTONIC:
++	case CLOCK_MONOTONIC_RAW:
++	case CLOCK_MONOTONIC_COARSE:
++	case CLOCK_BOOTTIME:
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	/* Relative sleep: both monotonic and realtime clocks advance at
++	 * the same rate, so a relative interval maps directly onto
++	 * nanosleep() regardless of the clock id.
++	 */
++	if (!(flags & TIMER_ABSTIME))
+ 		return uk_sys_nanosleep(request, remain);
+ 
+-	UK_WARN_STUBBED();
+-	return 0;
++	/* TIMER_ABSTIME: convert the absolute deadline into a relative
++	 * interval against the requested clock and sleep for that long.
++	 */
++	error = uk_sys_clock_gettime(clockid, &now);
++	if (unlikely(error))
++		return error;
++
++	rel.tv_sec = request->tv_sec - now.tv_sec;
++	rel.tv_nsec = request->tv_nsec - now.tv_nsec;
++	if (rel.tv_nsec < 0) {
++		rel.tv_sec -= 1;
++		rel.tv_nsec += 1000000000L;
++	}
++	/* Deadline already passed: return immediately with success */
++	if (rel.tv_sec < 0)
++		return 0;
++
++	/* POSIX: with TIMER_ABSTIME, remain is not updated. On EINTR the
++	 * caller retries with the same absolute deadline.
++	 */
++	return uk_sys_nanosleep(&rel, NULL);
+ }
+ 
+ UK_SYSCALL_R_DEFINE(int, clock_nanosleep, clockid_t, clockid, int, flags,
+@@ -306,10 +571,6 @@ UK_SYSCALL_R_DEFINE(clock_t, times, struct tms *, buf)
+ 	return uk_sys_times(buf);
+ }
+ 
+-UK_SYSCALL_R_DEFINE(int, setitimer, int, which,
+-		    const struct itimerval *, new_value,
+-		    struct itimerval *, old_value)
+-{
+-	UK_WARN_STUBBED();
+-	return 0;
+-}
++/* setitimer()/getitimer() are implemented in timer.c on top of the
++ * POSIX timer machinery.
++ */

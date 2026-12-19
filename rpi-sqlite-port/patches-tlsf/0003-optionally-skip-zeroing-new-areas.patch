@@ -1,0 +1,42 @@
+--- a/Config.uk
++++ b/Config.uk
+@@ -23,4 +23,16 @@
+ 
+ 			Higher values of SLI imply less fragmentation, at the cost of an
+ 			increased space overhead of metadata.
++
++	config TLSF_NO_AREA_ZERO
++		bool "Do not clear memory regions when they are added"
++		default n
++		help
++			TLSF clears every memory region it is given before using it.
++			TLSF itself does not need that (calloc clears what it
++			returns), and on a machine with a lot of RAM it is a large
++			part of the boot time. Leave the clearing out. Caution: code
++			elsewhere that assumes freshly allocated memory is zero has
++			not been ruled out; with this option it reads old RAM
++			contents, which on bare metal are not zero. Measurements only.
+ endif
+--- /dev/null
++++ b/patches/04-Optionally-skip-zeroing-new-areas.patch
+@@ -0,0 +1,20 @@
++Subject: [PATCH] Optionally skip zeroing new areas
++
++add_new_area() clears the whole area before carving its block headers. TLSF
++reads only the headers it writes, and calloc_ex() clears what it returns, so
++the clearing only costs time: on a guest with a lot of RAM every region is
++written once at boot (about 66 million instructions per GiB with the aarch64
++memset). CONFIG_TLSF_NO_AREA_ZERO leaves it out.
++---
++--- a/src/tlsf.c
+++++ b/src/tlsf.c
++@@ -504,7 +504,9 @@
++     area_info_t *ptr, *ptr_prev, *ai;
++     bhdr_t *ib0, *b0, *lb0, *ib1, *b1, *lb1, *next_b;
++ 
+++#if !CONFIG_TLSF_NO_AREA_ZERO
++     memset(area, 0, area_size);
+++#endif
++     ptr = tlsf->area_head;
++     ptr_prev = 0;
++ 

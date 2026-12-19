@@ -1,0 +1,48 @@
+##
+## Link image
+##
+MPS2_IMAGE := $(BUILD_DIR)/$(CONFIG_UK_NAME)_mps2-$(CONFIG_UK_ARCH)
+MPS2_DEBUG_IMAGE := $(MPS2_IMAGE).dbg
+
+MPS2_LDFLAGS-y += -Wl,--entry=_mps2_reset
+MPS2_LDFLAGS-y += -Wl,-m,armelf
+# The CPU flags select the Thumb/Armv7E-M multilib of libgcc (the default one is ARM state)
+MPS2_LDFLAGS-y += -mthumb -mcpu=cortex-m4 -mfloat-abi=soft
+MPS2_LDLIBS-y  += -lgcc
+
+MPS2_LD_SCRIPT_FLAGS := $(addprefix -Wl$(comma)-dT$(comma),\
+			  $(UK_PLAT_MPS2_DEF_LDS))
+MPS2_LD_SCRIPT_FLAGS += $(addprefix -Wl$(comma)-T$(comma),\
+			  $(MPS2_LD_SCRIPT-y) $(EXTRA_LD_SCRIPT-y))
+
+$(MPS2_DEBUG_IMAGE): $(MPS2_ALIBS) $(MPS2_ALIBS-y) $(MPS2_OLIBS) $(MPS2_OLIBS-y) \
+		     $(UK_ALIBS) $(UK_ALIBS-y) $(UK_OLIBS) $(UK_OLIBS-y) \
+		     $(MPS2_LD_SCRIPT-y) $(EXTRA_LD_SCRIPT-y) \
+		     $(UK_PLAT_MPS2_DEF_LDS) $(UK_LDEPS)
+	$(call build_cmd,LD,,$@,\
+	       $(LD) \
+			$(MPS2_LDFLAGS) $(MPS2_LDFLAGS-y) \
+			$(MPS2_OLIBS) $(MPS2_OLIBS-y) \
+			$(UK_OLIBS) $(UK_OLIBS-y) \
+			-Wl$(comma)--start-group \
+			$(MPS2_ALIBS) $(MPS2_ALIBS-y) \
+			$(UK_ALIBS) $(UK_ALIBS-y) \
+			-Wl$(comma)--end-group \
+			$(MPS2_LDLIBS) $(MPS2_LDLIBS-y) \
+			$(LDFLAGS) $(LDFLAGS-y) \
+			$(MPS2_LD_SCRIPT_FLAGS) \
+			-o $@)
+
+$(MPS2_IMAGE): $(MPS2_DEBUG_IMAGE)
+	$(call build_cmd,SCSTRIP,,$@,\
+		$(STRIP) -s $(SECT_STRIP_FLAGS) $(SECT_STRIP_FLAGS-y) $< -o $@)
+
+$(MPS2_IMAGE).sym: $(MPS2_DEBUG_IMAGE)
+	$(call build_cmd,NM,,$@, $(NM) -n $< > $@)
+
+# register images to the build
+ifeq ($(CONFIG_PLAT_MPS2),y)
+UK_DEBUG_IMAGES-y                     += $(MPS2_DEBUG_IMAGE)
+UK_IMAGES-y                           += $(MPS2_IMAGE)
+UK_IMAGES-$(CONFIG_OPTIMIZE_SYMFILE)  += $(MPS2_IMAGE).sym
+endif

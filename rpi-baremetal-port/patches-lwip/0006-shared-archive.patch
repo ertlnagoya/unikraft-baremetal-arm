@@ -1,0 +1,30 @@
+Use the lwIP archive in lib-lwip's own directory when there is one (tools/fetch-lib-sources.sh puts it there), instead of
+downloading it into every build directory. It is the commit of the branch UNIKRAFT-2_1_x the measurements used, not its head.
+Without it, the download works as before.
+
+--- a/Makefile.uk
++++ b/Makefile.uk
+@@ -45,6 +45,11 @@
+ LIBLWIP_BRANCH=UNIKRAFT-2_1_x
+ LIBLWIP_ZIPNAME=fork-lwip-$(LIBLWIP_BRANCH)
+ LIBLWIP_URL=https://github.com/unikraft/fork-lwip/archive/refs/heads/$(LIBLWIP_BRANCH).zip
++LIBLWIP_COMMIT=bef26c44236a078d4352e76392ef16f019bea501
++LIBLWIP_ARCHIVE:=$(wildcard $(LIBLWIP_BASE)/fork-lwip-$(LIBLWIP_COMMIT).zip)
++ifneq ($(LIBLWIP_ARCHIVE),)
++LIBLWIP_ZIPNAME=fork-lwip-$(LIBLWIP_COMMIT)
++endif
+ else ifeq ($(CONFIG_LWIP_LATEST21X),y)
+ LIBLWIP_BRANCH=STABLE-2_1_x
+ LIBLWIP_ZIPNAME=fork-lwip-$(LIBLWIP_BRANCH)
+@@ -57,7 +62,11 @@
+ endif
+ 
+ LIBLWIP_PATCHDIR=$(LIBLWIP_BASE)/patches
++ifneq ($(LIBLWIP_ARCHIVE),)
++$(eval $(call unarchive,liblwip,$(LIBLWIP_ARCHIVE)))
++else
+ $(eval $(call fetch,liblwip,$(LIBLWIP_URL)))
++endif
+ $(eval $(call patch,liblwip,$(LIBLWIP_PATCHDIR),$(LIBLWIP_ZIPNAME)))
+ 
+ ################################################################################

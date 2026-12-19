@@ -1,0 +1,73 @@
+diff --git a/drivers/ukintctlr/gic/gic-v2.c b/drivers/ukintctlr/gic/gic-v2.c
+index 8c4b1c0..3ac84d0 100644
+--- a/drivers/ukintctlr/gic/gic-v2.c
++++ b/drivers/ukintctlr/gic/gic-v2.c
+@@ -192,12 +192,55 @@ void gicv2_sgi_gen_to_list(__u32 sgintid, __u8 targetlist)
+ 	uk_lcpu_restore_irqf(irqf);
+ }
+ 
++#ifdef CONFIG_HAVE_SMP
++/* GICv2 addresses CPUs by CPU interface number, which is not derived from
++ * the MPIDR: on the Raspberry Pi 5 the cores are 0x000, 0x100, 0x200 and
++ * 0x300 (Aff1), so `1 << (mpidr % 8)` selects interface 0 for all of them
++ * and every IPI lands on the boot CPU. Each CPU records its own interface
++ * mask, read from the banked GICD_ITARGETSR0, when it initializes its CPU
++ * interface (as Linux does in gic_get_cpumask()).
++ */
++static __u8 gicv2_cpu_mask[CONFIG_UKPLAT_CPU_MAXCOUNT];
++
++static void gicv2_record_cpu_mask(void)
++{
++	__u64 idx = uk_pcpuvar_current_get(uk_pcpuvar_cpu_idx);
++	__u32 mask = read_gicd32(GICD_ITARGETSR(0));
++
++	/* Each byte holds the mask of this CPU's interface (the banked
++	 * registers read back the reading CPU's own bit). Some
++	 * implementations leave byte 0 empty, so take the first non-zero.
++	 */
++	mask |= mask >> 16;
++	mask |= mask >> 8;
++	if (idx < CONFIG_UKPLAT_CPU_MAXCOUNT)
++		gicv2_cpu_mask[idx] = (__u8)mask;
++}
++
++static __u8 gicv2_cpu_mask_of(__u32 cpuid)
++{
++	__u64 i;
++
++	for (i = 0; i < CONFIG_UKPLAT_CPU_MAXCOUNT; i++)
++		if (uk_pcpuvar_lval(i, uk_pcpuvar_cpu_id) == cpuid &&
++		    gicv2_cpu_mask[i])
++			return gicv2_cpu_mask[i];
++
++	/* Interface not recorded yet: fall back to the old guess */
++	return (__u8)(1 << (cpuid % 8));
++}
++#endif /* CONFIG_HAVE_SMP */
++
+ /**
+- * Forward the SGI to the CPU specified by cpuid.
++ * Forward the SGI to the CPU specified by cpuid (its MPIDR affinity).
+  */
+ static void gicv2_sgi_gen_to_cpu(__u8 sgintid, __u32 cpuid)
+ {
+-	gicv2_sgi_gen_to_list((__u32) sgintid, (__u8) (1 << (cpuid % 8)));
++#ifdef CONFIG_HAVE_SMP
++	gicv2_sgi_gen_to_list((__u32)sgintid, gicv2_cpu_mask_of(cpuid));
++#else /* !CONFIG_HAVE_SMP */
++	gicv2_sgi_gen_to_list((__u32)sgintid, (__u8)(1 << (cpuid % 8)));
++#endif /* !CONFIG_HAVE_SMP */
+ }
+ 
+ /**
+@@ -458,6 +501,10 @@ static void gicv2_init_cpuif(void)
+ 
+ 	uk_arch_arm64_isb();
+ 
++#ifdef CONFIG_HAVE_SMP
++	gicv2_record_cpu_mask();
++#endif /* CONFIG_HAVE_SMP */
++
+ 	uk_pr_info("GICv2 CPU interface initialized.\n");
+ }
+ 

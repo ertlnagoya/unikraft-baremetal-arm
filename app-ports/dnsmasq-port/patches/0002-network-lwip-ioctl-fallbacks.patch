@@ -1,0 +1,43 @@
+--- a/src/network.c	2025-03-15 00:09:35.000000000 +0900
++++ b/src/network.c	2026-07-13 16:07:11.256011190 +0900
+@@ -20,18 +20,15 @@
+ 
+ int indextoname(int fd, int index, char *name)
+ {
+-  struct ifreq ifr;
+-  
+-  if (index == 0)
+-    return 0;
++  /* Unikraft/lwIP: SIOCGIFNAME is not implemented by lwip_ioctl().
++     Resolve the name from lwIP's netif list instead. (port patch) */
++  extern int uk_netif_indextoname(int index, char *name); /* shim/netlink_shim.c */
++  (void)fd;
+ 
+-  ifr.ifr_ifindex = index;
+-  if (ioctl(fd, SIOCGIFNAME, &ifr) == -1)
++  if (index == 0)
+     return 0;
+ 
+-  safe_strncpy(name, ifr.ifr_name, IF_NAMESIZE);
+-
+- return 1;
++  return uk_netif_indextoname(index, name);
+ }
+ 
+ 
+@@ -254,9 +251,13 @@
+ 
+   (void)prefixlen;
+ 
+-  if (!indextoname(param->fd, if_index, ifr.ifr_name) ||
+-      ioctl(param->fd, SIOCGIFFLAGS, &ifr) == -1)
++  if (!indextoname(param->fd, if_index, ifr.ifr_name))
+     return 0;
++
++  if (ioctl(param->fd, SIOCGIFFLAGS, &ifr) == -1)
++    /* Unikraft/lwIP: SIOCGIFFLAGS is not implemented by lwip_ioctl().
++       Assume the interface is up. (port patch) */
++    ifr.ifr_flags = IFF_UP | IFF_RUNNING;
+    
+   loopback = ifr.ifr_flags & IFF_LOOPBACK;
+   

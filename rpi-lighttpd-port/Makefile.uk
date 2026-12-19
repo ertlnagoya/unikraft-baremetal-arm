@@ -1,0 +1,28 @@
+################################################################################
+# rpi-lighttpd-port — run lighttpd (app-ports/lighttpd-port, as an L= library) on Pi 5 bare metal and
+# QEMU/KVM. What is here is the drivers (from ../rpi-net-port) and the bare-metal runner (runner.c)
+################################################################################
+
+$(eval $(call addlib_s,apprpilighttpd,y))
+
+APPRPILIGHTTPD_SRCS-$(CONFIG_APPRPILIGHTTPD_RUNNER) += $(APPRPILIGHTTPD_BASE)/runner.c
+# TLSF's own statistics (APPRPILIGHTTPD_TLSFSTATS). Enable TLSF_STATISTIC without modifying lib-tlsf
+LIBTLSF_CFLAGS-$(CONFIG_APPRPILIGHTTPD_TLSFSTATS) += -DTLSF_STATISTIC=1
+APPRPILIGHTTPD_SRCS-$(CONFIG_APPRPINET_RP1GEM) += $(APPRPILIGHTTPD_BASE)/../rpi-net-port/rp1gem.c
+APPRPILIGHTTPD_SRCS-$(CONFIG_APPRPINET_RPIRNG) += $(APPRPILIGHTTPD_BASE)/../rpi-net-port/rpirng.c
+APPRPILIGHTTPD_SRCS-$(CONFIG_APPRPINET_RPIWDT) += $(APPRPILIGHTTPD_BASE)/../rpi-net-port/rpiwdt.c
+APPRPILIGHTTPD_SRCS-$(CONFIG_APPRPINET_RAMLOG) += $(APPRPILIGHTTPD_BASE)/../rpi-net-port/ramlog.c
+APPRPILIGHTTPD_SRCS-$(CONFIG_APPRPINET_UART0) += $(APPRPILIGHTTPD_BASE)/../rpi-net-port/rpiuart0.c
+APPRPILIGHTTPD_CINCLUDES-$(CONFIG_APPRPINET_RP1GEM) += -I$(UK_PLAT_COMMON_BASE)/include
+APPRPILIGHTTPD_CINCLUDES-y += -I$(APPRPILIGHTTPD_BASE)/../rpi-baremetal-port/include
+
+# On bare metal, the firmware passes Linux's cmdline.txt (plus arguments it adds itself) via the DT bootargs, and ukboot
+# turns that into argv. lighttpd would take them as its own arguments, so main is wrapped and argv is replaced by the server
+# options (__wrap_main in runner.c). --wrap is added only to the final link (see ../rpi-nginx-port/Makefile.uk)
+ifeq ($(CONFIG_APPRPILIGHTTPD_RUNNER),y)
+LDFLAGS-y += -Wl,--wrap=main
+endif
+
+# Spread the default heap over the Pi 5 DRAM regions (ARM_NATIVE_BENCHMARK §4.10)
+APPRPILIGHTTPD_SRCS-$(CONFIG_RPI_HEAPSPREAD) += $(APPRPILIGHTTPD_BASE)/../rpi-baremetal-port/heapspread.c
+APPRPILIGHTTPD_CINCLUDES-$(CONFIG_RPI_HEAPSPREAD) += -I$(APPRPILIGHTTPD_BASE)/../rpi-baremetal-port/include

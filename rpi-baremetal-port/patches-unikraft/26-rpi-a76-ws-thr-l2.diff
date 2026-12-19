@@ -1,0 +1,50 @@
+--- a/plat/kvm/Config.uk
++++ b/plat/kvm/Config.uk
+@@ -185,6 +185,20 @@
+ 		ACTLR_EL3, or the read traps to EL3. Used to compare the CPU
+ 		configuration with the one Linux and KVM run under.
+ 
++config KVM_RPI_WS_THR_L2_MAX
++	bool "Set the Cortex-A76 write streaming threshold to L2 to its maximum (experiment)"
++	depends on KVM_VMM_RPI
++	help
++		While still at EL2 on a Cortex-A76 (Raspberry Pi 5), set
++		CPUECTLR_EL1.WS_THR_L2 (bits 25:24) to 0b11 on the boot CPU,
++		the value TF-A writes as the workaround of A76 erratum 1220197.
++		The firmware leaves 0b00. Other bits are left alone. Used to see
++		whether write streaming explains why bare metal is slower than
++		KVM; the setting lasts until the next reset.
++		CAUTION: on a Raspberry Pi 5 (Cortex-A76 r4p1) on 2026-10-30 an
++		image with this setting never returned and the Pi had to be
++		power-cycled. Do not use it without a watchdog.
++
+ config KVM_DEBUG_RESET_AT
+ 	int "Debug: reset at boot checkpoint (0 = off)"
+ 	depends on ARCH_ARM_64 && !KVM_BOOT_PROTO_EFI_STUB
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -81,6 +81,24 @@
+ 	/* Bare-metal boot loaders may enter at EL2. Keep the entry EL in x24
+ 	 * for _libkvmplat_boot_el.
+ 	 */
++#if CONFIG_KVM_RPI_WS_THR_L2_MAX
++	/* Cortex-A76 at EL2 only: CPUECTLR_EL1.WS_THR_L2 = 0b11 */
++	mrs	x9, CurrentEL
++	cmp	x9, #(2 << 2)
++	b.ne	5f
++	mrs	x9, midr_el1
++	ubfx	x10, x9, #4, #12		/* PartNum */
++	cmp	x10, #0xd0b			/* Cortex-A76 */
++	b.ne	5f
++	ubfx	x10, x9, #24, #8		/* Implementer */
++	cmp	x10, #0x41			/* Arm */
++	b.ne	5f
++	mrs	x9, S3_0_C15_C1_4		/* CPUECTLR_EL1 */
++	orr	x9, x9, #(3 << 24)		/* WS_THR_L2 */
++	msr	S3_0_C15_C1_4, x9
++	isb
++5:
++#endif /* CONFIG_KVM_RPI_WS_THR_L2_MAX */
+ #if CONFIG_KVM_RPI_READ_IMPREGS
+ 	/* Read the Cortex-A76 implementation-defined control registers while
+ 	 * at EL2 (EL1 traps on them). They are kept in x20, x21, x28 and x23,

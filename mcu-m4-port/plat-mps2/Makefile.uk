@@ -1,0 +1,40 @@
+##
+## MPS2 platform registration
+##
+$(eval $(call addplat_s,mps2,$(CONFIG_PLAT_MPS2)))
+
+##
+## MPS2 platform library registration
+##
+$(eval $(call addplatlib,mps2,libmps2plat))
+
+# The PAL headers (uk/plat/pal/*.h) are seen by every library (uklcpu needs them)
+ASINCLUDES-$(CONFIG_PLAT_MPS2)  += -I$(LIBMPS2PLAT_BASE)/pal/include
+CINCLUDES-$(CONFIG_PLAT_MPS2)   += -I$(LIBMPS2PLAT_BASE)/pal/include
+CXXINCLUDES-$(CONFIG_PLAT_MPS2) += -I$(LIBMPS2PLAT_BASE)/pal/include
+
+LIBMPS2PLAT_ASINCLUDES-y += -I$(LIBMPS2PLAT_BASE)/include
+LIBMPS2PLAT_ASINCLUDES-y += -I$(UK_PLAT_COMMON_BASE)/include
+LIBMPS2PLAT_CINCLUDES-y  += -I$(LIBMPS2PLAT_BASE)/include
+LIBMPS2PLAT_CINCLUDES-y  += -I$(UK_PLAT_COMMON_BASE)/include
+
+UK_PLAT_MPS2_DEF_LDS := $(LIBMPS2PLAT_BASE)/link.lds.S
+
+LIBMPS2PLAT_SRCS-y += $(UK_PLAT_MPS2_DEF_LDS)
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/start.S
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/setup.c
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/uart.c
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/time.c
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/fault.c
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/shutdown.c
+LIBMPS2PLAT_SRCS-y += $(LIBMPS2PLAT_BASE)/pal.c
+LIBMPS2PLAT_SRCS-$(CONFIG_MPS2_LAN9118) += $(LIBMPS2PLAT_BASE)/lan9118.c
+# NVIC as the uk_intctlr driver; its limits header is seen by lib/ukintctlr too
+LIBMPS2PLAT_SRCS-$(CONFIG_LIBUKINTCTLR) += $(LIBMPS2PLAT_BASE)/nvic.c
+CINCLUDES-$(CONFIG_LIBUKINTCTLR) += -I$(LIBMPS2PLAT_BASE)/include/uk-intctlr
+LIBMPS2PLAT_SRCS-$(CONFIG_MPS2_PREEMPT) += $(LIBMPS2PLAT_BASE)/pendsv.S
+LIBMPS2PLAT_SRCS-$(CONFIG_MPS2_PREEMPT) += $(LIBMPS2PLAT_BASE)/preempt.c
+# No RNG on the MPS2: a predictable seed so that ukrandom (lwIP) can start
+LIBMPS2PLAT_SRCS-$(CONFIG_LIBUKRANDOM) += $(LIBMPS2PLAT_BASE)/rng.c
+LIBMPS2PLAT_SRCS-y += $(UK_PLAT_COMMON_BASE)/bootinfo.c|common
+LIBMPS2PLAT_SRCS-y += $(UK_PLAT_COMMON_BASE)/memory.c|common

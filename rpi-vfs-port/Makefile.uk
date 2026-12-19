@@ -1,0 +1,8 @@
+################################################################################
+# rpi-vfs-port — vfsbench.c: open, fstat, read, close, stat and getpid on vfscore + ramfs
+################################################################################
+
+$(eval $(call addlib_s,apprpivfs,$(CONFIG_APPRPIVFS)))
+
+APPRPIVFS_SRCS-y += $(APPRPIVFS_BASE)/vfsbench.c
+APPRPIVFS_CINCLUDES-y += -I$(APPRPIVFS_BASE)/../rpi-baremetal-port/include

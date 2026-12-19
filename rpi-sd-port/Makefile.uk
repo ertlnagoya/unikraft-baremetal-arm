@@ -1,0 +1,11 @@
+################################################################################
+# rpi-sd-port — read-only FAT32 (fatro.c) for vfscore on a ukblkdev device: the Pi 5's SD card (rpisd.c) or virtio-blk
+################################################################################
+
+$(eval $(call addlib_s,apprpisd,$(CONFIG_APPRPISD)))
+
+APPRPISD_SRCS-y += $(APPRPISD_BASE)/main.c
+APPRPISD_SRCS-y += $(APPRPISD_BASE)/fatro.c
+APPRPISD_SRCS-$(CONFIG_RPISD) += $(APPRPISD_BASE)/../rpi-baremetal-port/rpisd.c
+APPRPISD_SRCS-$(CONFIG_APPRPISD_WDT) += $(APPRPISD_BASE)/../rpi-net-port/rpiwdt.c $(APPRPISD_BASE)/../rpi-net-port/rpiuart0.c
+APPRPISD_CINCLUDES-y += -I$(APPRPISD_BASE)/../rpi-baremetal-port/include

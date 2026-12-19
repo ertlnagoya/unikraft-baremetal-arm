@@ -1,0 +1,106 @@
+lib-lwip: offload TCP and UDP TX checksums to devices that support partial checksums (virtio-net VIRTIO_NET_F_CSUM)
+(LWIP_UKNETDEV_TX_CSUM_OFFLOAD, default n. IPv4 only; not used if IPv6 is enabled. rpi-net-port, 2026-10-25)
+
+--- a/Config.uk
++++ b/Config.uk
+@@ -81,6 +81,19 @@
+ 		loop, so the RX side can starve. If non-zero, yield the CPU
+ 		after this many consecutive not-ready results.
+ 
++config LWIP_UKNETDEV_TX_CSUM_OFFLOAD
++	bool "Offload TCP/UDP transmit checksums to the device"
++	default n
++	help
++		If the device supports partial checksums
++		(UK_NETDEV_F_PARTIAL_CSUM, e.g., virtio-net with
++		VIRTIO_NET_F_CSUM), lwIP does not compute the TCP and UDP
++		checksums of outgoing IPv4 packets. The driver puts the
++		pseudo-header sum into the checksum field and marks the
++		netbuf so that the device completes the checksum.
++		Not used when IPv6 is enabled (lwIP then keeps generating all
++		checksums).
++
+ config LWIP_UKNETDEV_POLLONLY
+        depends on LWIP_THREADS
+        bool "Force polling mode (workaround)"
+--- a/uknetdev.c
++++ b/uknetdev.c
+@@ -51,6 +51,11 @@
+ #include "lwip/ethip6.h"
+ #include "netif/etharp.h"
+ #include "netif/ethernet.h"
++#include "lwip/prot/ip.h"
++
++#if CONFIG_LWIP_UKNETDEV_TX_CSUM_OFFLOAD && !LWIP_CHECKSUM_CTRL_PER_NETIF
++#error "LWIP_UKNETDEV_TX_CSUM_OFFLOAD needs LWIP_CHECKSUM_CTRL_PER_NETIF"
++#endif
+ #include <uk/atomic.h>
+ 
+ #include <uk/essentials.h>
+@@ -174,6 +179,45 @@
+ 	}
+ 	nb->len = p->tot_len;
+ 
++#if CONFIG_LWIP_UKNETDEV_TX_CSUM_OFFLOAD && !LWIP_IPV6
++	/*
++	 * TCP/UDP checksum offload: when the device supports partial
++	 * checksums, lwIP does not generate the TCP and UDP checksums for
++	 * this netif (see uknetdev_init()). Put the pseudo-header sum into
++	 * the checksum field and let the device complete it.
++	 * Only IPv4 frames without VLAN tags and not fragmented. A UDP
++	 * checksum that comes out as 0 is turned into 0xffff by the device
++	 * (as for Linux guests).
++	 */
++	if (lwip_data->dev_info.features & UK_NETDEV_F_PARTIAL_CSUM) {
++		__u8 *f = nb->data;
++		unsigned int ihl, l4, off;
++		__u32 sum;
++
++		if (nb->len >= 34 && f[12] == 0x08 && f[13] == 0x00
++		    && (f[14] >> 4) == 4 && (ihl = (f[14] & 0x0f) * 4) >= 20
++		    && !(f[20] & 0x3f) && !f[21]
++		    && (f[23] == IP_PROTO_TCP || f[23] == IP_PROTO_UDP)) {
++			l4 = 14 + ihl;
++			off = (f[23] == IP_PROTO_TCP) ? 16 : 6;
++			if (nb->len >= l4 + off + 2) {
++				__u16 l4len = (((__u16)f[16] << 8) | f[17]) - ihl;
++
++				sum = ((f[26] << 8) | f[27]) + ((f[28] << 8) | f[29])
++				    + ((f[30] << 8) | f[31]) + ((f[32] << 8) | f[33])
++				    + f[23] + l4len;
++				while (sum >> 16)
++					sum = (sum & 0xffff) + (sum >> 16);
++				f[l4 + off] = sum >> 8;
++				f[l4 + off + 1] = sum & 0xff;
++				nb->flags |= UK_NETBUF_F_PARTIAL_CSUM;
++				nb->csum_start = l4;
++				nb->csum_offset = off;
++			}
++		}
++	}
++#endif /* CONFIG_LWIP_UKNETDEV_TX_CSUM_OFFLOAD && !LWIP_IPV6 */
++
+ 	/* Transmit packet */
+ #if CONFIG_LWIP_UKNETDEV_TX_YIELD
+ 	{
+@@ -620,7 +664,20 @@
+ 	 *       packet leaves the physical host machine. At this point, the
+ 	 *       best we can do is not to check any checksums on incoming
+ 	 *       traffic and assume everything is fine.
++	 */
++#if CONFIG_LWIP_UKNETDEV_TX_CSUM_OFFLOAD && !LWIP_IPV6
++	/* Only IPv4 is handled in uknetdev_output(); with IPv6 enabled,
++	 * lwIP keeps generating all checksums.
+ 	 */
++	if (lwip_data->dev_info.features & UK_NETDEV_F_PARTIAL_CSUM)
++		/* TCP/UDP checksums are completed by the device
++		 * (see uknetdev_output())
++		 */
++		NETIF_SET_CHECKSUM_CTRL(nf, (NETIF_CHECKSUM_GEN_IP
++					     | NETIF_CHECKSUM_GEN_ICMP
++					     | NETIF_CHECKSUM_GEN_ICMP6));
++	else
++#endif /* CONFIG_LWIP_UKNETDEV_TX_CSUM_OFFLOAD && !LWIP_IPV6 */
+ 	NETIF_SET_CHECKSUM_CTRL(nf, (NETIF_CHECKSUM_GEN_IP
+ 				     | NETIF_CHECKSUM_GEN_UDP
+ 				     | NETIF_CHECKSUM_GEN_TCP

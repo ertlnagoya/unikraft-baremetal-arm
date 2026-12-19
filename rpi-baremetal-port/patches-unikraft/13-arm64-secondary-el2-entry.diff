@@ -1,0 +1,25 @@
+diff --git a/plat/common/arm/lcpu_start.S b/plat/common/arm/lcpu_start.S
+index ca23015..b137e3c 100644
+--- a/plat/common/arm/lcpu_start.S
++++ b/plat/common/arm/lcpu_start.S
+@@ -35,6 +35,7 @@
+  #include <uk/asm.h>
+  #include <uk/lcpu.h>
+  #include <uk/reloc.h>
++#include <arm/arm64/el2.S>
+ 
+ .text
+ /*
+@@ -44,6 +45,12 @@
+  * CPU_ON context_id (a3).
+  */
+ ENTRY(lcpu_start)
++	/* PSCI CPU_ON on bare metal may start the core at EL2 (TF-A enters at
++	 * the highest non-secure EL); drop to EL1 like the boot CPU does.
++	 * x0 (the CPU index) is preserved.
++	 */
++	el2_to_el1 x9, x10, x11
++
+ 	/* Disable interrupts */
+ 	msr	daifset, #2
+ 

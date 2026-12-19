@@ -1,0 +1,46 @@
+diff --git a/drivers/virtio/console/virtio_console.c b/drivers/virtio/console/virtio_console.c
+index 4f6e62a..40c030d 100644
+--- a/drivers/virtio/console/virtio_console.c
++++ b/drivers/virtio/console/virtio_console.c
+@@ -11,6 +11,7 @@
+ #include <uk/essentials.h>
+ #include <uk/paging.h>
+ #include <uk/sglist.h>
++#include <uk/plat/time.h>
+ 
+ #include <virtio/virtio_bus.h>
+ #include <virtio/virtqueue.h>
+@@ -18,6 +19,9 @@
+ 
+ #include "virtio_console_priv.h"
+ 
++/* How long vtcons_out() waits for room in a full TX ring */
++#define VTCONS_TX_WAIT_NS	(100 * 1000 * 1000ULL)
++
+ /* Virtqueue indices for port 0 */
+ #define VTCONS_RXQ_IDX				0
+ #define VTCONS_TXQ_IDX				1
+@@ -444,6 +448,23 @@ static __ssz vtcons_out(struct uk_console *con, const char *buf, __sz len)
+ 	 */
+ 	rc = virtqueue_buffer_enqueue(port->txq.vq, txbuf,
+ 				      &sg, sg.sg_nseg, 0);
++	if (unlikely(rc == -ENOSPC)) {
++		/* The ring is full of output the host has not consumed yet
++		 * (e.g., a burst of boot messages). Wait for the host to
++		 * return descriptors instead of dropping the output, but
++		 * give up after VTCONS_TX_WAIT_NS.
++		 */
++		__nsec deadline = ukplat_monotonic_clock() +
++				  VTCONS_TX_WAIT_NS;
++
++		virtqueue_host_notify(port->txq.vq);
++		do {
++			vtcons_txq_reclaim(port);
++			rc = virtqueue_buffer_enqueue(port->txq.vq, txbuf,
++						      &sg, sg.sg_nseg, 0);
++		} while (rc == -ENOSPC &&
++			 ukplat_monotonic_clock() < deadline);
++	}
+ 	if (unlikely(rc < 0)) {
+ 		uk_free(vtcons_a, txbuf);
+ 		return rc;

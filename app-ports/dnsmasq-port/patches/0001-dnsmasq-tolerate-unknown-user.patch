@@ -1,0 +1,13 @@
+--- a/src/dnsmasq.c	2025-03-15 00:09:35.000000000 +0900
++++ b/src/dnsmasq.c	2026-07-13 16:07:11.256011190 +0900
+@@ -490,7 +490,9 @@
+     baduser = daemon->groupname;
+ 
+   if (baduser)
+-    die(_("unknown user or group: %s"), baduser, EC_BADCONF);
++    /* Unikraft: no /etc/passwd, no setuid support -- run without
++       dropping privileges instead of dying. (port patch) */
++    my_syslog(LOG_WARNING, _("unknown user or group: %s (ignored on Unikraft)"), baduser);
+ 
+   /* implement group defaults, "dip" if available, or group associated with uid */
+   if (!daemon->group_set && !gp)

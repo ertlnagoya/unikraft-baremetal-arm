@@ -1,0 +1,36 @@
+# nginx-port on musl for 32-bit Arm. The libraries are those of rpi-nginx-port/libnginx/Config.uk
+# (a copy of nginx-port/Config.uk), except the allocator (TLSF, chosen in the defconfig, instead of
+# the binary buddy allocator) and the network driver (the LAN9118 of plat-mps2)
+config APPNGINX
+	bool "nginx (HTTP only, single process, poll backend)"
+	default y
+	depends on ARCH_ARM_32
+	select LIBMUSL
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	select LIBSYSCALL_SHIM
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBPOSIX_PROCESS_MULTITHREADING
+	select LIBPOSIX_FUTEX
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+	select LIBPOSIX_TIME
+	select LIBUKMMAP
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBUKCPIO
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	select LIBPOSIX_POLL
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	select LIBUKNETDEV
+	select LIBUKRANDOM

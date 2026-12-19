@@ -1,0 +1,256 @@
+--- a/drivers/virtio/pci/Config.uk
++++ b/drivers/virtio/pci/Config.uk
+@@ -5,3 +5,15 @@
+ 	select LIBUKBUS_PCI
+ 	help
+ 		Support virtio devices on PCI bus
++
++config LIBVIRTIO_PCI_MSIX
++	bool "Use MSI-X through a GICv2m frame (modern devices, arm64)"
++	depends on LIBVIRTIO_PCI && ARCH_ARM_64 && LIBUKINTCTLR_GICV2 && LIBUKOFW
++	default n
++	help
++		Give each virtqueue of a modern (virtio 1.x) device its own
++		MSI-X vector, delivered as an SPI through the GICv2m frame of
++		the device tree (QEMU virt with a GICv2 has one). The interrupt
++		handler then does not read the ISR register, which under KVM is
++		an exit handled by the VMM for every interrupt. Without a frame,
++		enough SPIs or MSI-X vectors, the device stays on INTx.
+--- a/drivers/virtio/pci/virtio_pci.c
++++ b/drivers/virtio/pci/virtio_pci.c
+@@ -42,6 +42,11 @@
+ #include <virtio/virtio_bus.h>
+ #include <virtio/virtqueue.h>
+ #include <virtio/virtio_pci.h>
++#if CONFIG_LIBVIRTIO_PCI_MSIX
++#include <uk/plat/common/bootinfo.h>
++#include <uk/ofw/fdt.h>
++#include <libfdt.h>
++#endif /* CONFIG_LIBVIRTIO_PCI_MSIX */
+ 
+ #define VENDOR_QUMRANET_VIRTIO           (0x1AF4)
+ #define VIRTIO_PCI_MODERN_DEVICEID_START (0x1040)
+@@ -102,6 +107,14 @@
+ 	__u32 notify_mult;
+ 	__u32 notify_len;
+ 	__u16 notify_off[VIRTIO_PCI_MODERN_MAX_VQS];
++#if CONFIG_LIBVIRTIO_PCI_MSIX
++	/* MSI-X table (NULL: the device interrupts through INTx) */
++	void *msix_table;
++	__u16 msix_nvec;
++	/* GICv2m frame and the INTID of the SPI for vector 0 */
++	__u64 msi_frame;
++	__u32 msi_intid;
++#endif /* CONFIG_LIBVIRTIO_PCI_MSIX */
+ };
+ 
+ /**
+@@ -530,7 +543,121 @@
+ 				    queue_id);
+ 	return 0;
+ }
++
++#if CONFIG_LIBVIRTIO_PCI_MSIX
++#define PCI_CAP_ID_MSIX		0x11
++#define MSIX_CTRL_ENABLE	(1U << 15)
++#define MSIX_CTRL_FMASK		(1U << 14)
++#define GICV2M_MSI_TYPER	0x008
++#define GICV2M_MSI_SETSPI_NS	0x040
++#define VIRTIO_MSI_NO_VECTOR	0xffff
++
++/* SPIs of the GICv2m frame handed out so far (shared by all devices) */
++static __u32 msi_spis_used;
++
++/* Interrupt of one virtqueue through its own MSI-X vector: unlike INTx, the
++ * ISR register need not be read to acknowledge it (the read is an exit to
++ * the VMM under KVM)
++ */
++static int virtio_pci_msix_handle(void *arg)
++{
++	return virtqueue_ring_interrupt((struct virtqueue *)arg);
++}
++
++/* Use MSI-X through a GICv2m frame (QEMU virt with a GICv2): vector i of
++ * the device raises SPI msi_intid + i, for virtqueue i. Returns 0, or a
++ * negative value if the device or the platform cannot do it (the caller then
++ * stays with INTx).
++ */
++static int vpci_msix_setup(struct virtio_pci_dev *vpdev, __u16 numq)
++{
++	struct pci_device *pdev = vpdev->pdev;
++	void *dtb = (void *)ukplat_bootinfo_get()->dtb;
++	__u32 cap, id, ctrl, tbl, typer, base, nspi;
++	__u64 frame, size;
++	int offs, hops;
+ 
++	offs = fdt_node_offset_by_compatible(dtb, -1, "arm,gic-v2m-frame");
++	if (offs < 0 || fdt_get_address(dtb, offs, 0, &frame, &size) < 0)
++		return -ENODEV;
++	typer = virtio_cread32((void *)(unsigned long)frame, GICV2M_MSI_TYPER);
++	base = (typer >> 16) & 0x3ff;
++	nspi = typer & 0x3ff;
++
++	pci_device_config_read(pdev, PCI_CAPABILITY_LIST_REG, 1, &cap);
++	for (hops = 0; cap >= 0x40 && hops < 48; hops++) {
++		cap &= ~0x3U;
++		pci_device_config_read(pdev, cap, 1, &id);
++		if (id == PCI_CAP_ID_MSIX)
++			break;
++		pci_device_config_read(pdev, cap + 1, 1, &cap);
++	}
++	if (cap < 0x40 || id != PCI_CAP_ID_MSIX)
++		return -ENODEV;
++	pci_device_config_read(pdev, cap + 2, 2, &ctrl);
++	pci_device_config_read(pdev, cap + 4, 4, &tbl);
++	if ((tbl & 7) >= 6 || !pdev->bar_addr[tbl & 7])
++		return -ENODEV;
++	vpdev->msix_nvec = (ctrl & 0x7ff) + 1;
++	/* virtio_cwrite32() takes an 8-bit offset: up to 16 table entries */
++	if (vpdev->msix_nvec > 16)
++		vpdev->msix_nvec = 16;
++	if (vpdev->msix_nvec < numq || msi_spis_used + numq > nspi) {
++		uk_pr_warn("MSI-X: %u vectors, %u SPIs left, %u queues: using INTx\n",
++			   vpdev->msix_nvec, nspi - msi_spis_used, numq);
++		return -ENOSPC;
++	}
++	vpdev->msix_table = (void *)(unsigned long)
++			    (pdev->bar_addr[tbl & 7] + (tbl & ~7U));
++	vpdev->msi_frame = frame;
++	vpdev->msi_intid = base + msi_spis_used;
++	msi_spis_used += numq;
++
++	/* Enable MSI-X with every vector masked in the table until its queue
++	 * is set up; no configuration-change interrupt. The table is written
++	 * one 32-bit store at a time through virtio_cwrite32(): a VMM cannot
++	 * emulate paired stores (stp) to MMIO
++	 */
++	for (hops = 0; hops < vpdev->msix_nvec; hops++)
++		virtio_cwrite32(vpdev->msix_table, hops * 16 + 12, 1);
++	pci_device_config_write(pdev, cap + 2, 2,
++				(ctrl | MSIX_CTRL_ENABLE) & ~MSIX_CTRL_FMASK);
++	virtio_cwrite16(vpdev->common, VPCI_COMMON_MSIX, VIRTIO_MSI_NO_VECTOR);
++	uk_pr_info("MSI-X: %u vectors, virtqueues 0-%u on INTID %u-%u (GICv2m at 0x%lx)\n",
++		   vpdev->msix_nvec, numq - 1, vpdev->msi_intid,
++		   vpdev->msi_intid + numq - 1, frame);
++	return 0;
++}
++
++/* Route virtqueue vq through its MSI-X vector (its queue index) */
++static int vpci_msix_vq_setup(struct virtio_pci_dev *vpdev,
++			      struct virtqueue *vq)
++{
++	struct uk_intctlr_irq irq = {
++		.id = vpdev->msi_intid + vq->queue_id,
++		.trigger = UK_INTCTLR_IRQ_TRIGGER_EDGE,
++	};
++	__u16 e = vq->queue_id * 16;
++	__u64 addr = vpdev->msi_frame + GICV2M_MSI_SETSPI_NS;
++	int rc;
++
++	uk_intctlr_irq_configure(&irq);
++	rc = uk_intctlr_irq_register(irq.id, virtio_pci_msix_handle, vq);
++	if (rc)
++		return rc;
++	virtio_cwrite32(vpdev->msix_table, e, (__u32)addr);
++	virtio_cwrite32(vpdev->msix_table, e + 4, (__u32)(addr >> 32));
++	virtio_cwrite32(vpdev->msix_table, e + 8, irq.id);
++	virtio_cwrite32(vpdev->msix_table, e + 12, 0);	/* unmask */
++	virtio_cwrite16(vpdev->common, VPCI_COMMON_Q_MSIX, vq->queue_id);
++	if (virtio_cread16(vpdev->common, VPCI_COMMON_Q_MSIX) != vq->queue_id) {
++		uk_pr_err("MSI-X: device refused vector %u\n", vq->queue_id);
++		return -EIO;
++	}
++	return 0;
++}
++#endif /* CONFIG_LIBVIRTIO_PCI_MSIX */
++
+ static int vpci_modern_vq_find(struct virtio_dev *vdev, __u16 num_vqs,
+ 			       __u16 *qdesc_size)
+ {
+@@ -538,12 +665,20 @@
+ 	int vq_cnt = 0, i, rc;
+ 	__u16 numq;
+ 
++#if CONFIG_LIBVIRTIO_PCI_MSIX
++	vpdev->msix_table = NULL;
++	if (vpci_msix_setup(vpdev, num_vqs) == 0)
++		goto irq_done;
++#endif /* CONFIG_LIBVIRTIO_PCI_MSIX */
+ 	rc = uk_intctlr_irq_register(vpdev->pdev->irq, virtio_pci_handle,
+ 				     vpdev);
+ 	if (rc != 0) {
+ 		uk_pr_err("Failed to register the interrupt\n");
+ 		return rc;
+ 	}
++#if CONFIG_LIBVIRTIO_PCI_MSIX
++irq_done:
++#endif /* CONFIG_LIBVIRTIO_PCI_MSIX */
+ 
+ 	numq = virtio_cread16(vpdev->common, VPCI_COMMON_NUMQ);
+ 	for (i = 0; i < num_vqs; i++) {
+@@ -611,6 +746,12 @@
+ 		virtqueue_destroy(VIRTIO_PCI_VRING_ALIGN, vq, a);
+ 		return ERR2PTR(-EINVAL);
+ 	}
++#if CONFIG_LIBVIRTIO_PCI_MSIX
++	if (vpdev->msix_table && vpci_msix_vq_setup(vpdev, vq)) {
++		virtqueue_destroy(VIRTIO_PCI_VRING_ALIGN, vq, a);
++		return ERR2PTR(-EIO);
++	}
++#endif /* CONFIG_LIBVIRTIO_PCI_MSIX */
+ 	virtio_cwrite16(vpdev->common, VPCI_COMMON_Q_ENABLE, 1);
+ 
+ 	flags = uk_lcpu_save_irqf();
+--- a/drivers/ukbus/pci/arch/arm64/pci_bus.c
++++ b/drivers/ukbus/pci/arch/arm64/pci_bus.c
+@@ -88,6 +88,17 @@
+ 				       where, size, val);
+ }
+ 
++int pci_device_config_write(struct pci_device *dev, int where, int size,
++			    __u32 val)
++{
++	UK_ASSERT(dev);
++
++	return pci_generic_config_write(dev->addr.bus,
++					DEVFN(dev->addr.devid,
++					      dev->addr.function),
++					where, size, val);
++}
++
+ /* Assign the BARs of a device from the windows of the host bridge, as no
+  * firmware did it for us. Each BAR is sized and placed at an address
+  * aligned to its size, as PCI requires. A legacy I/O BAR 0 (e.g., legacy
+--- a/drivers/ukbus/pci/include/uk/bus/pci.h
++++ b/drivers/ukbus/pci/include/uk/bus/pci.h
+@@ -186,7 +186,24 @@
+ int pci_device_config_read(struct pci_device *dev, int where, int size,
+ 			   __u32 *val);
+ 
++/**
++ * Write to the configuration space of a PCI device (arm64)
++ *
++ * @param dev
++ *   PCI device
++ * @param where
++ *   Offset in the configuration space
++ * @param size
++ *   Access size: 1, 2 or 4 bytes
++ * @param val
++ *   Value to write
++ * @return
++ *   0 on success, < 0 on error
++ */
++int pci_device_config_write(struct pci_device *dev, int where, int size,
++			    __u32 val);
+ 
++
+ #define PCI_REGISTER_DRIVER(b)                  \
+ 	_PCI_REGISTER_DRIVER(__LIBNAME__, b)
+ 
+--- a/drivers/ukbus/pci/exportsyms.uk
++++ b/drivers/ukbus/pci/exportsyms.uk
+@@ -1,2 +1,3 @@
+ _pci_register_driver
+ pci_device_config_read
++pci_device_config_write

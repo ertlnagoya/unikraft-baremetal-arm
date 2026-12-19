@@ -1,0 +1,3 @@
+# rpi-nginx-port/libnginx: the nginx source list and flags come from nginx-port/Makefile.uk as is (only Config.uk is replaced).
+# build.sh places nginx-port at /np inside Docker and makes src a link to /np/src (so it is read as APPNGINX_BASE/src)
+include /np/Makefile.uk

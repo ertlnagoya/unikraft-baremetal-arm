@@ -1,0 +1,200 @@
+diff --git a/plat/kvm/Config.uk b/plat/kvm/Config.uk
+index 0216233..a334cba 100644
+--- a/plat/kvm/Config.uk
++++ b/plat/kvm/Config.uk
+@@ -45,7 +45,7 @@ config KVM_BOOT_PROTO_MULTIBOOT
+ 
+ config KVM_BOOT_PROTO_LXBOOT
+ 	bool "Lxboot"
+-	depends on KVM_VMM_FIRECRACKER || KVM_VMM_RPI || (KVM_VMM_QEMU && ARCH_ARM_64)
++	depends on KVM_VMM_FIRECRACKER || KVM_VMM_RPI || KVM_VMM_VZ || (KVM_VMM_QEMU && ARCH_ARM_64)
+ 	help
+ 		Linux 64-bit Boot Protocol
+ 
+@@ -65,7 +65,7 @@ config KVM_BOOT_PROTO_EFI_STUB
+ 		Make Unikraft bootable by UEFI firmware
+ 
+ comment "Hint: EFI stub depends on OPTIMIZE_PIE"
+-	depends on !OPTIMIZE_PIE && !KVM_VMM_FIRECRACKER && !KVM_VMM_RPI
++	depends on !OPTIMIZE_PIE && !KVM_VMM_FIRECRACKER && !KVM_VMM_RPI && !KVM_VMM_VZ
+ endchoice
+ 
+ if KVM_BOOT_PROTO_EFI_STUB
+@@ -149,9 +149,25 @@ config KVM_VMM_RPI
+ 		position independent, since the firmware decides the load
+ 		address.
+ 
+-		Only the first 1 GiB of RAM is used. Devices are limited to
+-		the PL011 UART, the GIC-400 and the generic timer: there is
+-		no storage or network yet.
++		RAM up to 8 GiB is used, except 3-4 GiB (the Pi 4's
++		peripheral window). Devices are limited to the PL011 UART,
++		the GIC-400 and the generic timer: there is no storage or
++		network yet.
++
++config KVM_VMM_VZ
++	bool "Apple Virtualization.framework (experimental)"
++	depends on ARCH_ARM_64
++	select KVM_BOOT_PROTO_LXBOOT
++	select OPTIMIZE_PIE
++	imply LIBUKINTCTLR_GICV3
++	select HAVE_PCI
++	help
++		Run as a guest of macOS's Virtualization.framework, booted by
++		VZLinuxBootLoader like a Linux arm64 kernel. The machine has
++		RAM from 0x70000000, a GICv3, PCI ECAM at 0x40000000 and no
++		UART: its console is a modern (virtio 1.0) virtio-console over
++		PCI (LIBVIRTIO_CONSOLE with LIBVIRTIO_PCI). Guests up to
++		2.25 GiB are supported.
+ 
+ endchoice
+ endif
+diff --git a/plat/kvm/Linker.uk b/plat/kvm/Linker.uk
+index 6d0b0d9..bf5a960 100644
+--- a/plat/kvm/Linker.uk
++++ b/plat/kvm/Linker.uk
+@@ -33,6 +33,8 @@ else ifeq ($(CONFIG_KVM_VMM_FIRECRACKER),y)
+ KVM_VMM := fc
+ else ifeq ($(CONFIG_KVM_VMM_RPI),y)
+ KVM_VMM := rpi
++else ifeq ($(CONFIG_KVM_VMM_VZ),y)
++KVM_VMM := vz
+ else
+ KVM_VMM := kvm
+ endif
+diff --git a/plat/kvm/Makefile.uk b/plat/kvm/Makefile.uk
+index be91dce..fd0c51e 100644
+--- a/plat/kvm/Makefile.uk
++++ b/plat/kvm/Makefile.uk
+@@ -79,6 +79,9 @@ endif
+ ifeq ($(CONFIG_KVM_VMM_RPI),y)
+ LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/rpi_bpt64.S|arm
+ endif
++ifeq ($(CONFIG_KVM_VMM_VZ),y)
++LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/vz_bpt64.S|arm
++endif
+ ifeq ($(CONFIG_KVM_BOOT_PROTO_EFI_STUB),y)
+ LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/efi_post.c|isr
+ LIBKVMPLAT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBKVMPLAT_BASE)/arm/efi_entry64.S|arm
+diff --git a/plat/kvm/arm/entry64.S b/plat/kvm/arm/entry64.S
+index 3be6823..94f39fe 100644
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -44,7 +44,7 @@
+  * the image is preceded by the space reserved for the DTB; on bare metal
+  * that memory belongs to the firmware and may hold its live (dirty) data.
+  */
+-#if CONFIG_KVM_VMM_RPI
++#if CONFIG_KVM_VMM_RPI || CONFIG_KVM_VMM_VZ
+ #define IMAGE_CACHE_START _base_addr
+ #else
+ #define IMAGE_CACHE_START _start_ram_addr
+diff --git a/plat/kvm/arm/vz_bpt64.S b/plat/kvm/arm/vz_bpt64.S
+new file mode 100644
+index 0000000..e15847d
+--- /dev/null
++++ b/plat/kvm/arm/vz_bpt64.S
+@@ -0,0 +1,88 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Copyright (c) 2026, The Unikraft Authors.
++ * Licensed under the BSD-3-Clause License (the "License").
++ * You may not use this file except in compliance with the License.
++ */
++
++#include <arm/arm64/pagetable.S>
++
++#include <uk/config.h>
++#include <uk/reloc.h>
++
++/* ---------- Memory Map of macOS Virtualization.framework (arm64) ----------
++ *
++ * As reported to a Linux guest (macOS 27, Apple M3):
++ *
++ * 0x0000000000000000 - 0x000000003fffffff	Devices (GICv3 @ 0x10000000)
++ * 0x0000000040000000 - 0x000000004fffffff	PCI ECAM
++ * 0x0000000050000000 - 0x000000006ffdffff	PCI 32-bit MMIO window
++ * 0x000000006fff0000 - 0x000000006fffffff	PCI I/O window
++ * 0x0000000070000000 - ...			RAM
++ * 0x0000000100000000 - ...			PCI 64-bit MMIO (for guests that
++ *						end below 4 GiB)
++ *
++ * The boot page tables map 0x70000000 - 4 GiB as RAM (guests up to
++ * 2.25 GiB) and everything below 0x70000000 as Device memory.
++ *
++ * Notice: The page tables below use the Unikraft indexing convention (x86).
++ */
++.section .data
++.align 4
++.global bpt_unmap_mrd
++bpt_unmap_mrd:
++	.quad	0x0000000070000000		/* 1.75 GiB */
++	.quad	0x0000000070000000		/* 1.75 GiB */
++	.quad	0x0000000000000000		/* Page-aligned */
++	.quad	0x0000000090000000		/* 2.25 GiB of RAM */
++	.quad	0x0000000000090000		/* Page count */
++	.short	0x0000000000000000
++	.short	0x0000000000000010		/* UKPLAT_MEMRF_UNMAP */
++	.space	36
++
++.global arm64_bpt_l3_pt0
++
++/* L3: 0 - 256TiB (512GiB / entry) */
++.align 12
++arm64_bpt_l3_pt0:
++	ur_pte  arm64_bpt_l2_pt0, UK_ARCH_ARM64_PTE_TYPE_TABLE
++	pte_zero	, 510
++#if CONFIG_HAVE_PAGING
++	ur_pte  arm64_bpt_l2_pt511, UK_ARCH_ARM64_PTE_TYPE_TABLE
++#else /* !CONFIG_HAVE_PAGING */
++	pte_zero	, 1
++#endif /* !CONFIG_HAVE_PAGING */
++
++/* L2: 0 - 512GiB (1GiB / entry)
++ *
++ * 0x0000000000000000 - 0x000000003fffffff	Devices
++ * 0x0000000040000000 - 0x000000007fffffff	Table descriptor to l1_pt1
++ * 0x0000000080000000 - 0x00000000ffffffff	RAM
++ * 0x0000000100000000 - 0x0000007fffffffff	Unmapped
++ */
++.align 12
++arm64_bpt_l2_pt0:
++	pte_fill	0x0000000000000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
++	ur_pte  arm64_bpt_l1_pt1, UK_ARCH_ARM64_PTE_TYPE_TABLE
++	pte_fill	0x0000000080000000, 2, 2, PTE_BLOCK_NORMAL_RW
++	pte_zero	0x0000000100000000, 508
++
++#if CONFIG_HAVE_PAGING
++/* L2: 255.5 TiB - 256TiB (1GiB / entry), direct map of RAM above 2 GiB only
++ * (1 GiB blocks cannot cover 0x70000000 - 2 GiB without including devices)
++ */
++.align 12
++arm64_bpt_l2_pt511:
++	pte_zero	0x0000000000000000, 2
++	pte_fill	0x0000000080000000, 2, 2, PTE_BLOCK_NORMAL_RW
++	pte_zero	0x0000000100000000, 508
++#endif /* CONFIG_HAVE_PAGING */
++
++/* L1: 1GiB - 2GiB (2MiB / entry)
++ *
++ * 0x0000000040000000 - 0x000000006fffffff	PCI ECAM and MMIO window
++ * 0x0000000070000000 - 0x000000007fffffff	RAM (image is loaded here)
++ */
++.align 12
++arm64_bpt_l1_pt1:
++	pte_fill	0x0000000040000000, 384, 1, PTE_BLOCK_DEVICE_nGnRE
++	pte_fill	0x0000000070000000, 128, 1, PTE_BLOCK_NORMAL_RWX
+diff --git a/plat/kvm/include/kvm-arm64/image.h b/plat/kvm/include/kvm-arm64/image.h
+index 3e67568..6a39dff 100644
+--- a/plat/kvm/include/kvm-arm64/image.h
++++ b/plat/kvm/include/kvm-arm64/image.h
+@@ -15,7 +15,9 @@
+  * picks the load address (0x200000 by default, see kernel_address).
+  */
+ #define RAM_BASE_ADDR 0x200000
+-#endif /* CONFIG_KVM_VMM_RPI  */
++#elif CONFIG_KVM_VMM_VZ
++#define RAM_BASE_ADDR 0x70000000
++#endif /* CONFIG_KVM_VMM_VZ  */
+ 
+ #define DTB_RESERVED_SIZE 0x100000
+ 

@@ -1,0 +1,24 @@
+--- /dev/fd/61	2026-05-08 07:31:48.553001647 +0000
++++ /tmp/uk-workspace/unikraft/lib/posix-tty/tty.c	2026-05-08 07:23:09.082001400 +0000
+@@ -145,12 +145,17 @@
+ }
+ 
+ #if CONFIG_LIBPOSIX_TTY_SERIAL
+-/* Must come after the handler in serial.c */
+-uk_rootfs_initcall_prio(init_posix_tty, 0x0,
+-			UK_PRIO_AFTER(UK_PRIO_AFTER(UK_FS_PRIO_FSAVAIL)));
++/* Must come after the handler in serial.c.
++ * WA (cyclictest port): the original code used
++ *   UK_PRIO_AFTER(UK_PRIO_AFTER(UK_FS_PRIO_FSAVAIL))
++ * but the multi-step macro expansion produces a section name that does
++ * NOT match the linker glob ".uk_inittab[1-6][0-9]", so the entry never
++ * makes it into uk_inittab and stdin/stdout/stderr stay unwired.
++ * 4 == AFTER(AFTER(FSAVAIL=2)) computed manually. */
++uk_rootfs_initcall_prio(init_posix_tty, 0x0, 4);
+ #else /* !CONFIG_LIBPOSIX_TTY_SERIAL */
+ #if CONFIG_LIBPOSIX_TTY_DEVFS
+-uk_rootfs_initcall_prio(init_posix_tty, 0x0, UK_FS_PRIO_FSAVAIL);
++uk_rootfs_initcall_prio(init_posix_tty, 0x0, 2);
+ #else /* !CONFIG_LIBPOSIX_TTY_DEVFS */
+ uk_rootfs_initcall(init_posix_tty, 0x0);
+ #endif /* !CONFIG_LIBPOSIX_TTY_DEVFS */

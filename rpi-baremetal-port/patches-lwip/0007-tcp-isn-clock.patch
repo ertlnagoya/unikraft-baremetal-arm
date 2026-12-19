@@ -1,0 +1,122 @@
+lib-lwip: take initial sequence numbers from a clock (LWIP_TCP_ISN_CLOCK, default y from 2026-12-20)
+(rpi-haproxy-port, 2026-12-20. lwIP's counter can give a reused local port a lower number than before: after a restart, with a fixed
+port, or after 18 h of uptime with many connections. Each connection to a Linux peer that still has the old one in TIME_WAIT then
+needs one more round trip. Adds isn.c, used through LWIP_HOOK_TCP_ISN; the lwIP core is not changed. With a real-time clock the
+numbers also keep growing across a restart)
+
+diff --git a/Config.uk b/Config.uk
+--- a/Config.uk
++++ b/Config.uk
+@@ -330,6 +330,27 @@
+ 		Linux sets PSH at the end of each write (patches/0016).
+ 		Default from 2026-11-06; records before that were built
+ 		without it (set n to reproduce them).
++
++config LWIP_TCP_ISN_CLOCK
++	bool "Take initial sequence numbers from a clock"
++	default y
++	help
++		Use a clock with a step of 4.096 us for TCP's initial sequence
++		numbers (RFC 9293, 3.4.1). lwIP's own counter grows by only
++		2 per second of uptime for each connection, and starts again
++		at every boot. The number for a reused local port can then be
++		lower than the one before. A peer that still has the old
++		connection in TIME_WAIT (60 s on Linux) answers such a SYN
++		with an ACK, lwIP sends a RST and the SYN again, and the
++		connection takes one more round trip.
++		With a real-time clock (the PL031 of the device tree on Arm,
++		the platform's wall clock on x86, not tested) the numbers also
++		keep growing across a restart. Without one (Pi bare metal,
++		Virtualization.framework) they count from boot. The numbers
++		are as predictable as lwIP's own, not randomized as in
++		RFC 6528.
++		Default from 2026-12-20; records before that were built
++		without it (set n to reproduce them).
+ endif
+ 
+ config LWIP_ICMP
+diff --git a/Makefile.uk b/Makefile.uk
+--- a/Makefile.uk
++++ b/Makefile.uk
+@@ -113,6 +113,9 @@
+ LIBLWIP_SRCS-$(CONFIG_LWIP_THREADS) += $(LIBLWIP_BASE)/threads.c|unikraft
+ LIBLWIP_SRCS-y += $(LIBLWIP_BASE)/init.c|unikraft
+ LIBLWIP_SRCS-y += $(LIBLWIP_BASE)/time.c|unikraft
++LIBLWIP_SRCS-$(CONFIG_LWIP_TCP_ISN_CLOCK) += $(LIBLWIP_BASE)/isn.c|unikraft
++LIBLWIP_ISN_INCLUDES-$(CONFIG_LIBUKRTC_PL031) += -I$(UK_PLAT_COMMON_BASE)/include -I$(UK_DRIV_BASE)/ukrtc/pl031/include
++LIBLWIP_ISN_UNIKRAFT_FLAGS-y += $(LIBLWIP_ISN_INCLUDES-y)
+ LIBLWIP_SRCS-$(CONFIG_LWIP_SOCKET) += $(LIBLWIP_BASE)/sockets.c|unikraft
+ LIBLWIP_SOCKETS_FLAGS-$(call gcc_version_ge,8,0) += -Wno-cast-function-type
+ LIBLWIP_SRCS-y += $(LIBLWIP_EXTRACTED)/core/init.c
+diff --git a/include/lwipopts.h b/include/lwipopts.h
+--- a/include/lwipopts.h
++++ b/include/lwipopts.h
+@@ -202,6 +202,10 @@
+ #if CONFIG_LWIP_WRITEV_PSH
+ #define LWIP_WRITEV_PSH 1 /* patches/0016 */
+ #endif
++#if CONFIG_LWIP_TCP_ISN_CLOCK
++uint32_t liblwip_tcp_isn(void); /* isn.c */
++#define LWIP_HOOK_TCP_ISN(local_ip, local_port, remote_ip, remote_port) liblwip_tcp_isn()
++#endif
+ #define MEMP_NUM_TCP_PCB_LISTEN CONFIG_LWIP_NUM_TCPLISTENERS /* max num of sim. TCP listeners */
+ 
+ #define TCP_SNDLOWAT (4 * TCP_MSS)
+diff --git a/isn.c b/isn.c
+new file mode 100644
+--- /dev/null
++++ b/isn.c
+@@ -0,0 +1,53 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Initial sequence numbers from a clock with a step of 4.096 us (LWIP_TCP_ISN_CLOCK), as in RFC 9293, 3.4.1. With a real-time
++ * clock they also keep growing when a guest restarts with the same address. Called by tcp_next_iss() with the lwIP core locked.
++ */
++#include <uk/config.h>
++#include <uk/essentials.h>
++#include <uk/plat/time.h>
++#include <lwip/opt.h>
++#if CONFIG_LIBUKRTC_PL031
++#include <libfdt.h>
++#include <uk/pl031.h>
++#include <uk/plat/common/bootinfo.h>
++#endif
++
++/* The clock's value at boot in ns, 0 if there is no real-time clock */
++static __nsec boot_time(void)
++{
++#if CONFIG_ARCH_X86_64
++	return ukplat_wall_clock() - ukplat_monotonic_clock();
++#elif CONFIG_LIBUKRTC_PL031
++	/* ukplat_wall_clock() does not use the PL031 on Arm. Its driver
++	 * has no "found" query, so look for the node it probes.
++	 */
++	const void *dtb = (const void *)ukplat_bootinfo_get()->dtb;
++	struct rtc_time t;
++
++	if (!dtb || fdt_node_offset_by_compatible(dtb, -1, "arm,pl031") < 0)
++		return 0;
++	pl031_read_time(&t);
++	/* The time of day is enough. (The driver's conversion back to seconds
++	 * since 1970 jumps between months.) At midnight it goes back by
++	 * 86400 s, which is 1561 s forward in the 32-bit number: it wraps
++	 * every 2^32 * 4.096 us = 17592 s. The day added here keeps the
++	 * result positive.
++	 */
++	return (86400ULL + t.hour * 3600 + t.min * 60 + t.sec) * 1000000000ULL
++	       - ukplat_monotonic_clock();
++#else
++	return 0;
++#endif
++}
++
++uint32_t liblwip_tcp_isn(void)
++{
++	static __nsec boot;
++	static int known;
++
++	if (unlikely(!known)) {
++		boot = boot_time();
++		known = 1;
++	}
++	return (uint32_t)((boot + ukplat_monotonic_clock()) >> 12);
++}

@@ -1,0 +1,113 @@
+diff --git a/plat/common/bootinfo_fdt.c b/plat/common/bootinfo_fdt.c
+index 5428e20..273d688 100644
+--- a/plat/common/bootinfo_fdt.c
++++ b/plat/common/bootinfo_fdt.c
+@@ -14,12 +14,31 @@
+ 
+ #define ukplat_bootinfo_crash(s)		uk_pm_syscrash()
+ 
++#if CONFIG_KVM_VMM_RPI
++/* The Raspberry Pi boot page tables map 3-4 GiB as Device memory: it is the
++ * Pi 4's peripheral window, and RAM on a Pi 5. Keep it out of free memory on
++ * both, so that one image runs on either board.
++ */
++#define FDT_MEM_HOLE_START	0x00000000c0000000UL
++#define FDT_MEM_HOLE_END	0x0000000100000000UL
++#endif /* CONFIG_KVM_VMM_RPI */
++
+ static void fdt_bootinfo_free_insert(struct ukplat_bootinfo *bi,
+ 				     __u64 base, __u64 end)
+ {
+ 	struct ukplat_memregion_desc mrd = {0};
+ 	int rc;
+ 
++#ifdef FDT_MEM_HOLE_START
++	if (base < FDT_MEM_HOLE_END && end > FDT_MEM_HOLE_START) {
++		if (base < FDT_MEM_HOLE_START)
++			fdt_bootinfo_free_insert(bi, base, FDT_MEM_HOLE_START);
++		if (end > FDT_MEM_HOLE_END)
++			fdt_bootinfo_free_insert(bi, FDT_MEM_HOLE_END, end);
++		return;
++	}
++#endif /* FDT_MEM_HOLE_START */
++
+ 	/* Never hand out page 0: an allocation placed there returns 0, which
+ 	 * ukplat_memregion_alloc()'s callers take for failure. This matters on
+ 	 * boards whose RAM starts at physical 0 (e.g., Raspberry Pi 4/5).
+diff --git a/plat/kvm/arm/rpi_bpt64.S b/plat/kvm/arm/rpi_bpt64.S
+index f3fca4b..3a5464a 100644
+--- a/plat/kvm/arm/rpi_bpt64.S
++++ b/plat/kvm/arm/rpi_bpt64.S
+@@ -14,11 +14,14 @@
+  * Both boards have RAM from 0. The first bank ends just below 1 GiB, at the
+  * VideoCore's carve-out (Pi 5: 0x3fc00000); boards with more memory continue
+  * at 1 GiB. The firmware loads the image, the DTB and the initrd into the
+- * first bank. The boot page tables map the first 3 GiB as RAM: the 3-4 GiB
+- * slot is the Pi 4's peripheral window, and RAM above 4 GiB is not used yet.
+- * Whatever the DTB reports beyond 3 GiB is dropped by ukplat_mem_init().
++ * first bank. The boot page tables map RAM up to 8 GiB (the largest Pi 4 and
++ * the 8 GB Pi 5), except the 3-4 GiB slot: it is the Pi 4's peripheral window
++ * and stays Device memory, so the FDT code keeps it out of free memory
++ * (FDT_MEM_HOLE_* in bootinfo_fdt.c). RAM the DTB reports beyond 8 GiB is
++ * dropped by ukplat_mem_init().
+  *
+  * 0x0000000000000000 - 0x00000000bfffffff	RAM:            0 -   3GiB
++ * 0x0000000100000000 - 0x00000001ffffffff	RAM:        4GiB -   8GiB
+  * 0x00000000c0000000 - 0x00000000ffffffff	Pi 4 peripherals (low mode),
+  *						GIC-400 @ 0xff840000
+  * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high mode)
+@@ -41,8 +44,8 @@ bpt_unmap_mrd:
+ 	.quad	0x0000000000000000		/* 0 */
+ 	.quad	0x0000000000000000		/* 0 */
+ 	.quad	0x0000000000000000		/* Page-aligned */
+-	.quad	0x00000000c0000000		/* 3 GiB of RAM */
+-	.quad	0x00000000000c0000		/* Page count */
++	.quad	0x0000000200000000		/* RAM up to 8 GiB */
++	.quad	0x0000000000200000		/* Page count */
+ 	.short	0x0000000000000000
+ 	.short	0x0000000000000010		/* UKPLAT_MEMRF_UNMAP */
+ 	.space	36
+@@ -70,7 +73,8 @@ arm64_bpt_l3_pt0:
+  * 0x0000000000000000 - 0x000000003fffffff	Table descriptor to l1_pt0
+  * 0x0000000040000000 - 0x00000000bfffffff	RAM       @ 1GiB
+  * 0x00000000c0000000 - 0x00000000ffffffff	Pi 4 peripherals (low)
+- * 0x0000000100000000 - 0x000000043fffffff	Unmapped
++ * 0x0000000100000000 - 0x00000001ffffffff	RAM       @ 4GiB
++ * 0x0000000200000000 - 0x000000043fffffff	Unmapped
+  * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high)
+  * 0x0000000480000000 - 0x0000000fffffffff	Unmapped
+  * 0x0000001000000000 - 0x000000107fffffff	Pi 5 peripherals
+@@ -81,7 +85,8 @@ arm64_bpt_l2_pt0:
+ 	ur_pte  arm64_bpt_l1_pt0, UK_ARCH_ARM64_PTE_TYPE_TABLE
+ 	pte_fill	0x0000000040000000, 2, 2, PTE_BLOCK_NORMAL_RW
+ 	pte_fill	0x00000000c0000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
+-	pte_zero	0x0000000100000000, 13
++	pte_fill	0x0000000100000000, 4, 2, PTE_BLOCK_NORMAL_RW
++	pte_zero	0x0000000200000000, 9
+ 	pte_fill	0x0000000440000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
+ 	pte_zero	0x0000000480000000, 46
+ 	pte_fill	0x0000001000000000, 2, 2, PTE_BLOCK_DEVICE_nGnRE
+@@ -90,8 +95,10 @@ arm64_bpt_l2_pt0:
+ #if CONFIG_HAVE_PAGING
+ /* L2: 255.5 TiB - 256TiB (1GiB / entry)
+  *
+- * 0x0000ff8000000000 - 0x0000ff80bfffffff	Direct-mapped RAM (first 3 GiB)
+- * 0x0000ff80c0000000 - 0x0000ffffffffffff	Unmapped
++ * 0x0000ff8000000000 - 0x0000ff80bfffffff	Direct-mapped RAM (0 - 3 GiB)
++ * 0x0000ff80c0000000 - 0x0000ff80ffffffff	Unmapped (Pi 4 peripherals)
++ * 0x0000ff8100000000 - 0x0000ff81ffffffff	Direct-mapped RAM (4 - 8 GiB)
++ * 0x0000ff8200000000 - 0x0000ffffffffffff	Unmapped
+  *
+  * Unlike under a VMM, the direct map must not cover the peripheral windows:
+  * as Normal memory they could be read speculatively, which real devices
+@@ -100,7 +107,9 @@ arm64_bpt_l2_pt0:
+ .align 12
+ arm64_bpt_l2_pt511:
+ 	pte_fill	0x0000000000000000, 3, 2, PTE_BLOCK_NORMAL_RW
+-	pte_zero	0x00000000c0000000, 509
++	pte_zero	0x00000000c0000000, 1
++	pte_fill	0x0000000100000000, 4, 2, PTE_BLOCK_NORMAL_RW
++	pte_zero	0x0000000200000000, 504
+ #endif /* CONFIG_HAVE_PAGING */
+ 
+ /* L1: 0 - 1GiB (2MiB / entry)

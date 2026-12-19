@@ -1,0 +1,86 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-process/signal/signal.c
++++ /tmp/uk-workspace/unikraft/lib/posix-process/signal/signal.c
+@@ -119,13 +119,27 @@
+ 	pproc = tid2pprocess(pthread->tid);
+ 	UK_ASSERT(pproc);
+ 
++	/* This function implements the dequeue step of sigwait() /
++	 * sigtimedwait(): consume a pending signal that is in the wait set.
++	 * POSIX expects callers to block the signals they wait for, so do
++	 * not require the signal to be deliverable (unmasked); the wait set
++	 * is the filter.
++	 */
+ 	pprocess_signal_foreach(signum) {
+-		if (!pprocess_signal_is_deliverable(pthread, signum))
++		if (!uk_sigismember(&pthread->signal->sigwait_set, signum))
+ 			continue;
+ 
+ 		sig = pprocess_signal_dequeue(pproc, pthread, signum);
+ 		if (sig)
+ 			return sig;
++
++		/* Like Linux, sigwait() / sigtimedwait() also consume
++		 * process-directed signals (e.g. from kill() or an
++		 * expired itimer), which are queued on the process.
++		 */
++		sig = pprocess_signal_dequeue(pproc, NULL, signum);
++		if (sig)
++			return sig;
+ 	}
+ 
+ 	return NULL;
+@@ -241,6 +255,22 @@
+ 			rc = pprocess_signal_send(pproc, signum, siginfo);
+ 			if (unlikely(rc))
+ 				return rc;
++
++			/* Wake up any threads that may be paused */
++			uk_pprocess_foreach_pthread(pproc, thread, threadn) {
++				if (thread->state == POSIX_THREAD_BLOCKED_SIGNAL)
++					uk_semaphore_up(&thread->signal->deliver_semaphore);
++			}
++
++			/* Wake one thread blocked in sigwait() /
++			 * sigtimedwait() on this signal
++			 */
++			uk_pprocess_foreach_pthread(pproc, thread, threadn) {
++				if (uk_sigismember(&thread->signal->sigwait_set, signum)) {
++					uk_semaphore_up(&thread->signal->pending_semaphore);
++					break;
++				}
++			}
+ 		}
+ 		return 0;
+ 	}
+@@ -271,6 +301,17 @@
+ 			uk_semaphore_up(&thread->signal->deliver_semaphore);
+ 	}
+ 
++	/* Wake one thread blocked in sigwait() / sigtimedwait() on this
++	 * signal (rt_sigtimedwait blocks on pending_semaphore, which
++	 * nothing else posts).
++	 */
++	uk_pprocess_foreach_pthread(pproc, thread, threadn) {
++		if (uk_sigismember(&thread->signal->sigwait_set, signum)) {
++			uk_semaphore_up(&thread->signal->pending_semaphore);
++			break;
++		}
++	}
++
+ 	return 0;
+ }
+ 
+@@ -310,6 +351,13 @@
+ 	if (pthread->state == POSIX_THREAD_BLOCKED_SIGNAL)
+ 		uk_semaphore_up(&pthread->signal->deliver_semaphore);
+ 
++	/* Wake the thread if it is blocked in sigwait() / sigtimedwait()
++	 * waiting for this signal (rt_sigtimedwait blocks on
++	 * pending_semaphore, which nothing else posts).
++	 */
++	if (uk_sigismember(&pthread->signal->sigwait_set, signum))
++		uk_semaphore_up(&pthread->signal->pending_semaphore);
++
+ #if CONFIG_LIBPOSIX_PROCESS_SIGNALFD
+ 	pthread_signal_files_notify(pproc, pthread, signum);
+ #endif /* CONFIG_LIBPOSIX_PROCESS_SIGNALFD */

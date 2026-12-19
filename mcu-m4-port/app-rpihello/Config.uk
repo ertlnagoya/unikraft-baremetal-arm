@@ -1,0 +1,37 @@
+### Invisible option for dependencies
+config APPRPIHELLO_DEPENDENCIES
+	bool
+	default y
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+
+config APPRPIHELLO
+	bool "rpihello (Cortex-M4 port)"
+	default y
+	depends on ARCH_ARM_32
+	help
+	  The checks of rpi-baremetal-port/main.c that do not depend on the
+	  Raspberry Pi: CPU identification, memory regions, three 1-second
+	  sleeps of the cooperative scheduler, two threads taking turns,
+	  parwork on one core and a memory test, scaled to the MPS2 memory.
+
+config APPRPIHELLO_PARWORK_MITERS
+	int "parwork iterations per unit, in millions"
+	default 10
+	depends on APPRPIHELLO
+
+config APPRPIHELLO_PARWORK_EXPECT
+	hex "Expected result of one parwork unit"
+	default 0x0
+	depends on APPRPIHELLO
+	help
+	  parwork_unit(1, MITERS * 10^6) computed with 64-bit arithmetic on
+	  another machine (0 skips the check)
+
+config APPRPIHELLO_MEMTEST_MB
+	int "Memory test size (MiB, in 1 MiB chunks)"
+	default 16
+	depends on APPRPIHELLO

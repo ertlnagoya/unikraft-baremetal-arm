@@ -1,0 +1,157 @@
+Architecture headers of uklcpu, ukpal and ukpcpuvar for 32-bit Arm. The PAL ones are empty
+hooks; the lcpu ones give the TLSP and register accessors (the PAL defines the register layout).
+Per-CPU variables are accessed directly, since Cortex-M cores are single-core and have no
+register to hold a per-CPU base.
+
+diff --git a/lib/uklcpu/arch/arm/include/uk/lcpu/arch/except.h b/lib/uklcpu/arch/arm/include/uk/lcpu/arch/except.h
+new file mode 100644
+index 0000000..5ce3e27
+--- /dev/null
++++ b/lib/uklcpu/arch/arm/include/uk/lcpu/arch/except.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* 32-bit Arm: no architecture-specific lcpu exception extensions yet */
++#ifndef __UK_LCPU_H__
++#error "Do not include this header directly"
++#endif
+diff --git a/lib/uklcpu/arch/arm/include/uk/lcpu/arch/regs.h b/lib/uklcpu/arch/arm/include/uk/lcpu/arch/regs.h
+new file mode 100644
+index 0000000..b8949cb
+--- /dev/null
++++ b/lib/uklcpu/arch/arm/include/uk/lcpu/arch/regs.h
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* 32-bit Arm: no architecture-specific lcpu register extensions yet */
++#ifndef __UK_LCPU_REGS_H__
++#error "Do not include this header directly"
++#endif
++
++/* Register offsets of struct uk_lcpu_regs; the PAL defines the layout */
++#define UK_LCPU_ARM_REGS_OFFSETOF_R0	UK_PAL_ARM_REGS_OFFSETOF_R0
++#define UK_LCPU_ARM_REGS_OFFSETOF_R1	UK_PAL_ARM_REGS_OFFSETOF_R1
++#define UK_LCPU_ARM_REGS_OFFSETOF_R2	UK_PAL_ARM_REGS_OFFSETOF_R2
++#define UK_LCPU_ARM_REGS_OFFSETOF_R3	UK_PAL_ARM_REGS_OFFSETOF_R3
++#define UK_LCPU_ARM_REGS_OFFSETOF_R4	UK_PAL_ARM_REGS_OFFSETOF_R4
++#define UK_LCPU_ARM_REGS_OFFSETOF_R5	UK_PAL_ARM_REGS_OFFSETOF_R5
++#define UK_LCPU_ARM_REGS_OFFSETOF_R6	UK_PAL_ARM_REGS_OFFSETOF_R6
++#define UK_LCPU_ARM_REGS_OFFSETOF_R7	UK_PAL_ARM_REGS_OFFSETOF_R7
++#define UK_LCPU_ARM_REGS_OFFSETOF_R8	UK_PAL_ARM_REGS_OFFSETOF_R8
++#define UK_LCPU_ARM_REGS_OFFSETOF_R9	UK_PAL_ARM_REGS_OFFSETOF_R9
++#define UK_LCPU_ARM_REGS_OFFSETOF_R10	UK_PAL_ARM_REGS_OFFSETOF_R10
++#define UK_LCPU_ARM_REGS_OFFSETOF_R11	UK_PAL_ARM_REGS_OFFSETOF_R11
++#define UK_LCPU_ARM_REGS_OFFSETOF_R12	UK_PAL_ARM_REGS_OFFSETOF_R12
++#define UK_LCPU_ARM_REGS_OFFSETOF_SP	UK_PAL_REGS_OFFSETOF_SP
++#define UK_LCPU_ARM_REGS_OFFSETOF_LR	UK_PAL_ARM_REGS_OFFSETOF_LR
++#define UK_LCPU_ARM_REGS_OFFSETOF_PC	UK_PAL_REGS_OFFSETOF_PC
++#define UK_LCPU_ARM_REGS_OFFSETOF_XPSR	UK_PAL_ARM_REGS_OFFSETOF_XPSR
++
++#if !__ASSEMBLY__
++#define uk_lcpu_regs_get(_regs, _offset)				\
++	(uk_pal_regs_get((struct uk_pal_regs *)(_regs),			\
++			 UK_LCPU_ARM_REGS_OFFSETOF_##_offset))
++
++#define uk_lcpu_regs_set(_regs, _offset, _val)				\
++	(uk_pal_regs_set((struct uk_pal_regs *)(_regs),			\
++			 UK_LCPU_ARM_REGS_OFFSETOF_##_offset, (_val)))
++#endif /* !__ASSEMBLY__ */
+diff --git a/lib/uklcpu/arch/arm/include/uk/lcpu/arch/sysctx.h b/lib/uklcpu/arch/arm/include/uk/lcpu/arch/sysctx.h
+new file mode 100644
+index 0000000..b1ad95d
+--- /dev/null
++++ b/lib/uklcpu/arch/arm/include/uk/lcpu/arch/sysctx.h
+@@ -0,0 +1,18 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* 32-bit Arm: no architecture-specific lcpu system context extensions yet */
++#ifndef __UK_LCPU_H__
++#error "Do not include this header directly"
++#endif
++
++#define UK_LCPU_ARM_SYSCTX_OFFSETOF_TLSP				\
++	UK_PAL_SYSCTX_OFFSETOF_TLSP
++
++#if !__ASSEMBLY__
++#define uk_lcpu_sysctx_get(_sc, _offset)				\
++	(uk_pal_sysctx_get((struct uk_pal_sysctx *)(_sc),		\
++			    UK_LCPU_ARM_SYSCTX_OFFSETOF_##_offset))
++
++#define uk_lcpu_sysctx_set(_sc, _offset, _val)				\
++	(uk_pal_sysctx_set((struct uk_pal_sysctx *)(_sc),		\
++			    UK_LCPU_ARM_SYSCTX_OFFSETOF_##_offset, (_val)))
++#endif /* !__ASSEMBLY__ */
+diff --git a/lib/ukpal/arch/arm/include/uk/pal/arch/except.h b/lib/ukpal/arch/arm/include/uk/pal/arch/except.h
+new file mode 100644
+index 0000000..53c1de0
+--- /dev/null
++++ b/lib/ukpal/arch/arm/include/uk/pal/arch/except.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* 32-bit Arm: no architecture-specific PAL except extensions yet */
++#ifndef __UK_PAL_EXCEPT_H__
++#error "Do not include this header directly"
++#endif
+diff --git a/lib/ukpal/arch/arm/include/uk/pal/arch/regs.h b/lib/ukpal/arch/arm/include/uk/pal/arch/regs.h
+new file mode 100644
+index 0000000..1f30c33
+--- /dev/null
++++ b/lib/ukpal/arch/arm/include/uk/pal/arch/regs.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* 32-bit Arm: no architecture-specific PAL regs extensions yet */
++#ifndef __UK_PAL_REGS_H__
++#error "Do not include this header directly"
++#endif
+diff --git a/lib/ukpal/arch/arm/include/uk/pal/arch/sysctx.h b/lib/ukpal/arch/arm/include/uk/pal/arch/sysctx.h
+new file mode 100644
+index 0000000..63d1ea3
+--- /dev/null
++++ b/lib/ukpal/arch/arm/include/uk/pal/arch/sysctx.h
+@@ -0,0 +1,5 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* 32-bit Arm: no architecture-specific PAL sysctx extensions yet */
++#ifndef __UK_PAL_SYSCTX_H__
++#error "Do not include this header directly"
++#endif
+diff --git a/lib/ukpcpuvar/arch/arm/include/uk/pcpuvar/arch.h b/lib/ukpcpuvar/arch/arm/include/uk/pcpuvar/arch.h
+new file mode 100644
+index 0000000..3360306
+--- /dev/null
++++ b/lib/ukpcpuvar/arch/arm/include/uk/pcpuvar/arch.h
+@@ -0,0 +1,38 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Per-CPU variables on 32-bit Arm (Armv7-M only for now).
++ *
++ * Cortex-M cores are single-core and have no register like TPIDR_EL1 to
++ * hold the per-CPU base, so the only copy (CPU 0, offset 0 from the
++ * template) is accessed directly.
++ */
++#ifndef __UK_PCPUVAR_H__
++#error "Do not include this header directly"
++#endif
++
++#include <uk/config.h>
++#include <uk/essentials.h>
++
++#if CONFIG_UKPLAT_CPU_MAXCOUNT > 1
++#error "Per-CPU variables on 32-bit Arm support a single CPU only"
++#endif
++
++#if !__ASSEMBLY__
++#define __uk_pcpuvar_arch_current_get(_sym)				\
++	(*(volatile __typeof__(_sym) *)&(_sym))
++
++#define __uk_pcpuvar_arch_current_set(_sym, _val)			\
++	do {								\
++		*(volatile __typeof__(_sym) *)&(_sym) = (_val);		\
++	} while (0)
++
++#define __uk_pcpuvar_arch_current_member_get(_sym, _member)		\
++	(((volatile __typeof__(_sym) *)&(_sym))->_member)
++
++#define __uk_pcpuvar_arch_current_member_set(_sym, _member, _val)	\
++	do {								\
++		((volatile __typeof__(_sym) *)&(_sym))->_member = (_val); \
++	} while (0)
++
++#define __uk_pcpuvar_arch_current_ptr_get(_sym)				\
++	(&(_sym))
++#endif /* !__ASSEMBLY__ */

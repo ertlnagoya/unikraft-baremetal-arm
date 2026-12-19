@@ -1,0 +1,28 @@
+################################################################################
+# rpi-net-port — check and measure Unikraft (lwIP) networking on each ARM path (QEMU virt, Firecracker,
+# Virtualization.framework, and later Pi 5 bare metal) (P4)
+################################################################################
+
+$(eval $(call addlib_s,apprpinet,$(CONFIG_APPRPINET)))
+
+APPRPINET_SRCS-y += $(APPRPINET_BASE)/main.c
+APPRPINET_SRCS-$(CONFIG_APPRPINET_RP1GEM) += $(APPRPINET_BASE)/rp1gem.c
+APPRPINET_SRCS-$(CONFIG_APPRPINET_RPIRNG) += $(APPRPINET_BASE)/rpirng.c
+APPRPINET_SRCS-$(CONFIG_APPRPINET_RPIWDT) += $(APPRPINET_BASE)/rpiwdt.c
+APPRPINET_SRCS-$(CONFIG_APPRPINET_RAMLOG) += $(APPRPINET_BASE)/ramlog.c
+APPRPINET_SRCS-$(CONFIG_APPRPINET_UART0) += $(APPRPINET_BASE)/rpiuart0.c
+# rp1gem.c gets the DTB with ukplat_bootinfo_get() (uses the plat/common headers, like the drivers)
+APPRPINET_CINCLUDES-$(CONFIG_APPRPINET_RP1GEM) += -I$(UK_PLAT_COMMON_BASE)/include
+# ukresult.h (leaves bare-metal results in RAM) is shared with rpi-baremetal-port
+APPRPINET_CINCLUDES-y += -I$(APPRPINET_BASE)/../rpi-baremetal-port/include
+
+# For diagnosis: print the drivers' uk_pr_debug (CONFIG_APPRPINET_DRVDEBUG)
+LIBVIRTIO_NET_CFLAGS-$(CONFIG_APPRPINET_DRVDEBUG) += -DUK_DEBUG
+LIBVIRTIO_PCI_CFLAGS-$(CONFIG_APPRPINET_DRVDEBUG) += -DUK_DEBUG
+LIBVIRTIO_RING_CFLAGS-$(CONFIG_APPRPINET_DRVDEBUG) += -DUK_DEBUG
+
+# Spread the default heap over the Pi 5 DRAM regions (ARM_NATIVE_BENCHMARK §4.10)
+APPRPINET_SRCS-$(CONFIG_RPI_HEAPSPREAD) += $(APPRPINET_BASE)/../rpi-baremetal-port/heapspread.c
+APPRPINET_CINCLUDES-$(CONFIG_RPI_HEAPSPREAD) += -I$(APPRPINET_BASE)/../rpi-baremetal-port/include
+# TLSF's own statistics (APPRPINET_TLSFSTATS). Enable TLSF_STATISTIC without modifying lib-tlsf
+LIBTLSF_CFLAGS-$(CONFIG_APPRPINET_TLSFSTATS) += -DTLSF_STATISTIC=1

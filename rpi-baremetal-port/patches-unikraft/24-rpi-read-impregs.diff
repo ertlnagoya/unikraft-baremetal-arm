@@ -1,0 +1,82 @@
+--- a/plat/kvm/Config.uk
++++ b/plat/kvm/Config.uk
+@@ -172,6 +172,19 @@
+ endchoice
+ endif
+ 
++config KVM_RPI_READ_IMPREGS
++	bool "Record the Cortex-A76 implementation-defined control registers (experiment)"
++	depends on KVM_VMM_RPI
++	help
++		While still at EL2, read CPUACTLR_EL1, CPUACTLR2_EL1,
++		CPUACTLR3_EL1 and CPUECTLR_EL1 on the boot CPU and keep them in
++		_libkvmplat_el2_impregs[] (in that order). Only read, never
++		written, and only on a Cortex-A76 entered at EL2 (Raspberry Pi
++		5); otherwise the values stay 0. EL1 cannot read them while
++		ACTLR_EL2 is 0, and the firmware must allow EL2 access in
++		ACTLR_EL3, or the read traps to EL3. Used to compare the CPU
++		configuration with the one Linux and KVM run under.
++
+ config KVM_DEBUG_RESET_AT
+ 	int "Debug: reset at boot checkpoint (0 = off)"
+ 	depends on ARCH_ARM_64 && !KVM_BOOT_PROTO_EFI_STUB
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -62,6 +62,11 @@
+ .globl _libkvmplat_boot_el
+ _libkvmplat_boot_el:
+ 	.quad	0
++#if CONFIG_KVM_RPI_READ_IMPREGS
++.globl _libkvmplat_el2_impregs
++_libkvmplat_el2_impregs:
++	.quad	0, 0, 0, 0
++#endif /* CONFIG_KVM_RPI_READ_IMPREGS */
+ 
+ .text
+ ENTRY(_libkvmplat_entry)
+@@ -76,6 +81,33 @@
+ 	/* Bare-metal boot loaders may enter at EL2. Keep the entry EL in x24
+ 	 * for _libkvmplat_boot_el.
+ 	 */
++#if CONFIG_KVM_RPI_READ_IMPREGS
++	/* Read the Cortex-A76 implementation-defined control registers while
++	 * at EL2 (EL1 traps on them). They are kept in x20, x21, x28 and x23,
++	 * which nothing touches until they are stored below, after the MMU
++	 * is on: a store now, with the MMU off, could be overwritten by the
++	 * cache maintenance of the image that follows.
++	 */
++	mov	x20, xzr
++	mov	x21, xzr
++	mov	x28, xzr
++	mov	x23, xzr
++	mrs	x9, CurrentEL
++	cmp	x9, #(2 << 2)
++	b.ne	4f
++	mrs	x9, midr_el1
++	ubfx	x10, x9, #4, #12		/* PartNum */
++	cmp	x10, #0xd0b			/* Cortex-A76 */
++	b.ne	4f
++	ubfx	x10, x9, #24, #8		/* Implementer */
++	cmp	x10, #0x41			/* Arm */
++	b.ne	4f
++	mrs	x20, S3_0_C15_C1_0		/* CPUACTLR_EL1 */
++	mrs	x21, S3_0_C15_C1_1		/* CPUACTLR2_EL1 */
++	mrs	x28, S3_0_C15_C1_2		/* CPUACTLR3_EL1 */
++	mrs	x23, S3_0_C15_C1_4		/* CPUECTLR_EL1 */
++4:
++#endif /* CONFIG_KVM_RPI_READ_IMPREGS */
+ 	el2_to_el1 x24, x9, x10
+ #if CONFIG_KVM_DEBUG_RESET_AT == 2
+ 	psci_reset_smc
+@@ -194,6 +226,11 @@
+ 	/* Record the EL we were entered at, now that stores are cached */
+ 	ur_addr	x1, _libkvmplat_boot_el
+ 	str	x24, [x1]
++#if CONFIG_KVM_RPI_READ_IMPREGS
++	ur_addr	x1, _libkvmplat_el2_impregs
++	stp	x20, x21, [x1]
++	stp	x28, x23, [x1, #16]
++#endif /* CONFIG_KVM_RPI_READ_IMPREGS */
+ 
+ 	/* Jump to early init */
+ #if defined(CONFIG_KVM_BOOT_PROTO_LXBOOT)

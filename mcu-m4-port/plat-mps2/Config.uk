@@ -1,0 +1,87 @@
+menuconfig PLAT_MPS2
+	bool "Arm MPS2 (QEMU mps2-an386, Cortex-M4)"
+	default n
+	depends on ARCH_ARM_32 && MARCH_ARM32_CORTEXM4
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	select LIBUKPM
+	select LIBNOLIBC if !HAVE_LIBC
+	select HAVE_INTCTLR
+	help
+	  Experimental platform for the Arm MPS2 board with the AN386 FPGA image
+	  (Cortex-M4), as emulated by QEMU (-M mps2-an386). No MMU: the image runs
+	  from SSRAM1 at 0x0, the boot stack and the free memory are in SSRAM2/3
+	  at 0x20000000. Console on the CMSDK APB UART0, exit through semihosting
+
+if PLAT_MPS2
+
+config MPS2_SYSCLK_HZ
+	int "CPU clock (Hz) used for the SysTick reload"
+	default 25000000
+
+config MPS2_PSRAM
+	bool "Use the 16 MiB PSRAM at 0x21000000 as free memory"
+	default y
+
+config MPS2_CMDLINE
+	string "Kernel command line"
+	default ""
+	help
+	  QEMU does not pass -append to an M-profile image, so the command
+	  line is built in. Empty means the image name only
+
+config MPS2_LAN9118
+	bool "LAN9118 Ethernet as a uknetdev device"
+	default n
+	depends on LIBUKNETDEV
+
+config MPS2_LAN9118_IRQ
+	bool "Receive with the LAN9118 interrupt (instead of polling)"
+	default n
+	depends on MPS2_LAN9118
+	select LIBUKINTCTLR
+	select LIBUKNETDEV_DISPATCHERTHREADS
+	help
+	  The RX status FIFO interrupt of the LAN9118 (NVIC line 13 on the
+	  AN386) wakes lwIP's receive path; without it lwIP polls the device.
+	  uknetdev's dispatcher thread runs lwIP's receive callback (without
+	  it, lwIP would run in the interrupt handler)
+
+config MPS2_LAN9118_IRQ_NUM
+	int "NVIC interrupt number of the LAN9118"
+	default 13
+	depends on MPS2_LAN9118_IRQ
+
+config MPS2_LAN9118_IPV4
+	string "Static IPv4 address in CIDR notation (empty: DHCP)"
+	default ""
+	depends on MPS2_LAN9118
+
+config MPS2_LAN9118_GW
+	string "IPv4 gateway for the static address"
+	default ""
+	depends on MPS2_LAN9118
+
+config MPS2_PREEMPT
+	bool "Time-slice preemption through PendSV (experimental)"
+	default n
+	depends on LIBUKSCHED
+	help
+	  SysTick pends PendSV every MPS2_PREEMPT_SLICE_MS, and the running
+	  thread is made to yield. Unikraft assumes cooperative threads (the
+	  allocators, lwIP and many libraries are not protected against it),
+	  so this is only for threads that compute without sharing such state
+
+config MPS2_PREEMPT_SLICE_MS
+	int "Time slice (ms)"
+	default 10
+	depends on MPS2_PREEMPT
+
+config MPS2_SEMIHOSTING_EXIT
+	bool "Exit QEMU through semihosting at shutdown"
+	default y
+	help
+	  Needs qemu-system-arm -semihosting. Without it the CPU sleeps forever
+	  at shutdown
+
+endif

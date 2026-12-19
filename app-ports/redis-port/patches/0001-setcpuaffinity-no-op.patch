@@ -1,0 +1,32 @@
+redis: make setcpuaffinity() a no-op on systems without an affinity call
+
+Unikraft has no sched_setaffinity or cpuset_setaffinity here, and the images run Redis on one core.
+
+src/setcpuaffinity.c is part of Redis 7.4.5 and carries its own permission notice (MIT-style,
+Copyright (C) 2020 zhenwei pi), which stays in the file. See ../NOTICE.md for the license of Redis.
+
+--- a/src/setcpuaffinity.c
++++ b/src/setcpuaffinity.c
+@@ -70,7 +70,15 @@
+ /* set current thread cpu affinity to cpu list, this function works like
+  * taskset command (actually cpulist parsing logic reference to util-linux).
+  * example of this function: "0,2,3", "0,2-3", "0-20:2". */
++#if !defined(__linux__) && !defined(__FreeBSD__) && !defined(__DragonFly__) && !defined(__NetBSD__)
++/* Unikraft port: single vCPU, sched_setaffinity / cpuset_setaffinity not
++ * available. Stub the function as a no-op so the rest of Redis links cleanly.
++ * (Same intent as lib-redis patch 0005, which removed 101 LOC of this file.) */
+ void setcpuaffinity(const char *cpulist) {
++    (void)cpulist;
++}
++#else
++void setcpuaffinity(const char *cpulist) {
+     const char *p, *q;
+     char *end = NULL;
+ #ifdef __linux__
+@@ -151,5 +159,6 @@
+     cpuset_destroy(cpuset);
+ #endif
+ }
++#endif /* !linux && !FreeBSD && !DragonFly && !NetBSD — Unikraft no-op above */
+ 
+ #endif /* USE_SETCPUAFFINITY */

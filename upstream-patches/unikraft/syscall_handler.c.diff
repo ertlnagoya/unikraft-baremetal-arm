@@ -1,0 +1,10 @@
+--- /dev/fd/62	2026-05-08 07:31:48.552001647 +0000
++++ /tmp/uk-workspace/unikraft/lib/syscall_shim/arch/arm64/syscall_handler.c	2026-05-08 06:45:51.509000333 +0000
+@@ -8,6 +8,7 @@
+ #include <uk/event.h>
+ #include <uk/lcpu.h>
+ #include <uk/plat/syscall.h>
++#include <uk/arch/ctx.h>      /* WA: Unikraft headers missing for cyclictest port */
+ 
+ static int arm64_syscall_adapter(void *data)
+ {

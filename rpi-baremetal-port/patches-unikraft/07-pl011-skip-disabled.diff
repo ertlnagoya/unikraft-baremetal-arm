@@ -1,0 +1,45 @@
+diff --git a/drivers/ukconsole/pl011/pl011.c b/drivers/ukconsole/pl011/pl011.c
+index 3783430..29fdc09 100644
+--- a/drivers/ukconsole/pl011/pl011.c
++++ b/drivers/ukconsole/pl011/pl011.c
+@@ -6,6 +6,7 @@
+  */
+ 
+ #include <libfdt.h>
++#include <string.h>
+ #include <uk/assert.h>
+ #include <uk/arch/util.h>
+ #include <uk/bitops.h>
+@@ -263,6 +264,7 @@ static int fdt_get_device(struct pl011_device *dev, const void *dtb,
+ 			  int *offset)
+ {
+ 	__u64 reg_base, reg_size;
++	const char *status;
+ 	int rc;
+ 
+ 	UK_ASSERT(dev);
+@@ -274,6 +276,14 @@ static int fdt_get_device(struct pl011_device *dev, const void *dtb,
+ 	if (unlikely(*offset < 0))
+ 		return -ENOENT;
+ 
++	/* Disabled UARTs may be unclocked or sit behind a bus that is not
++	 * set up (e.g., the Raspberry Pi 5's RP1 UARTs behind PCIe), so
++	 * touching their registers can hang or fault.
++	 */
++	status = fdt_getprop(dtb, *offset, "status", NULL);
++	if (status && strcmp(status, "okay") && strcmp(status, "ok"))
++		return -ENODEV;
++
+ 	rc = fdt_get_address(dtb, *offset, 0, &reg_base, &reg_size);
+ 	if (unlikely(rc)) {
+ 		uk_pr_err("Could not parse fdt node\n");
+@@ -341,6 +351,9 @@ static int init(struct uk_init_ctx *ictx __unused)
+ 		if (unlikely(offset == -FDT_ERR_NOTFOUND))
+ 			break; /* No more devices */
+ 
++		if (rc == -ENODEV)
++			continue; /* Disabled in the device tree */
++
+ 		if (unlikely(rc < 0)) {
+ 			uk_pr_err("Could not get pl011 device\n");
+ 			return rc;

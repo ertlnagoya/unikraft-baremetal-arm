@@ -1,0 +1,129 @@
+--- a/Config.uk
++++ b/Config.uk
+@@ -41,6 +41,17 @@
+ 	  general-purpose registers only; memset uses SIMD (q registers) and
+ 	  DC ZVA, hence the FPSIMD dependency. memmove stays in C.
+ 
++config LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE
++	bool "Use word-at-a-time memcmp and memmove on aarch64"
++	default n
++	depends on ARCH_ARM_64
++	help
++	  musl's generic memcmp compares one byte at a time, and its memmove
++	  falls back to byte copies when source and destination are not
++	  equally aligned. These C versions (string/aarch64/ in this library)
++	  compare 8 bytes and move 16 bytes per step using unaligned loads.
++	  Non-overlapping memmove still goes to memcpy.
++
+ config LIBMUSL_AIO
+   bool "libaio"
+   default y
+--- a/Makefile.uk.musl.string
++++ b/Makefile.uk.musl.string
+@@ -21,7 +21,11 @@
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/index.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memccpy.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memchr.c
++ifeq ($(CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE),y)
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memcmp.c|fast
++else
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memcmp.c
++endif
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmem.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/mempcpy.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memrchr.c
+@@ -94,7 +98,11 @@
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmove.c|arm
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memset.c|arm
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
++ifeq ($(CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE),y)
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memmove.c|fast
++else
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmove.c
++endif
+ ifeq ($(CONFIG_LIBMUSL_AARCH64_ASM_STRING),y)
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/aarch64/memcpy.S|aarch64
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/aarch64/memset.S|aarch64
+--- /dev/null
++++ b/string/aarch64/memcmp.c
+@@ -0,0 +1,28 @@
++/* memcmp.c — for aarch64 (Unikraft lib-musl patch, LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE)
++ *
++ * The musl C version compares 1 byte at a time. Here we read 8 bytes at a time (aarch64 can do unaligned reads from Normal
++ * memory), and when a differing word is found, swap the byte order to decide which is greater.
++ * Only the sign of the return value is meaningful (as in the C standard)
++ */
++#include <string.h>
++#include <stdint.h>
++
++typedef uint64_t __attribute__((__may_alias__, __aligned__(1))) u64u;
++
++__attribute__((optimize("no-tree-loop-distribute-patterns")))
++int memcmp(const void *vl, const void *vr, size_t n)
++{
++	const unsigned char *l = vl, *r = vr;
++
++	for (; n >= 8; n -= 8, l += 8, r += 8) {
++		uint64_t a = *(const u64u *)l, b = *(const u64u *)r;
++
++		if (a != b) {
++			a = __builtin_bswap64(a);
++			b = __builtin_bswap64(b);
++			return a < b ? -1 : 1;
++		}
++	}
++	for (; n && *l == *r; n--, l++, r++);
++	return n ? *l - *r : 0;
++}
+--- /dev/null
++++ b/string/aarch64/memmove.c
+@@ -0,0 +1,49 @@
++/* memmove.c — for aarch64 (Unikraft lib-musl patch, LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE)
++ *
++ * If they do not overlap, delegate to memcpy (assembly version) (same as the musl C version). When they overlap, the musl C version
++ * copies 1 byte at a time unless both have the same alignment (SQLite shifting cells within a page is mostly this case).
++ * Here we go 16 bytes at a time regardless of alignment, reading first and then writing. When copying forward (dest < src), from low addresses;
++ * when copying backward, from high addresses, so source bytes not yet read are not overwritten
++ */
++#include <string.h>
++#include <stdint.h>
++
++typedef uint64_t __attribute__((__may_alias__, __aligned__(1))) u64u;
++
++__attribute__((optimize("no-tree-loop-distribute-patterns")))
++void *memmove(void *dest, const void *src, size_t n)
++{
++	unsigned char *d = dest;
++	const unsigned char *s = src;
++
++	if (d == s || !n)
++		return dest;
++	if ((uintptr_t)s - (uintptr_t)d - n <= -2 * n)
++		return memcpy(d, s, n);
++
++	if (d < s) {
++		for (; n >= 16; n -= 16, d += 16, s += 16) {
++			uint64_t a = *(const u64u *)s, b = *(const u64u *)(s + 8);
++
++			*(u64u *)d = a;
++			*(u64u *)(d + 8) = b;
++		}
++		for (; n; n--)
++			*d++ = *s++;
++	} else {
++		while (n >= 16) {
++			uint64_t a, b;
++
++			n -= 16;
++			a = *(const u64u *)(s + n);
++			b = *(const u64u *)(s + n + 8);
++			*(u64u *)(d + n) = a;
++			*(u64u *)(d + n + 8) = b;
++		}
++		while (n) {
++			n--;
++			d[n] = s[n];
++		}
++	}
++	return dest;
++}

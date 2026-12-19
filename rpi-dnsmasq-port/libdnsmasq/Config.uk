@@ -1,0 +1,81 @@
+# rpi-dnsmasq-port/libdnsmasq: the configuration of the KVM version of dnsmasq-port with the selects of virtio, of the binary
+# buddy allocator and of the -initrd file system removed (bare-metal rpi has no PCI; the network driver, the allocator and the
+# embedded initrd are chosen in the defconfig). Otherwise the same as dnsmasq-port
+### Invisible option for dependencies (selected from APPDNSMASQ)
+config APPDNSMASQ_DEPENDENCIES
+	bool
+	default y
+	# C library
+	select LIBMUSL
+	# Boot, debug, alloc
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	# Linux ABI shim
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	# Process / signal — dnsmasq installs SIGHUP (reload), SIGTERM, SIGUSR1/2
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	# NO multithreading — dnsmasq is single-threaded (event loop with poll)
+	# Time — DHCP lease timing, cache TTL expiration
+	select LIBPOSIX_TIME
+	# Memory
+	select LIBUKMMAP
+	# Filesystem — /etc/resolv.conf, /var/lib/misc/dnsmasq.leases, pid file
+	# Use ramfs (dnsmasq in --no-resolv mode does not need real files on disk)
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBVFSCORE_AUTOMOUNT_CI_RAMFS
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	# Console
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	# poll — dnsmasq uses poll() for its main event loop
+	select LIBPOSIX_POLL
+	# pipe — dnsmasq carries signals/events to the event loop via pipe()
+	select LIBPOSIX_PIPE
+	# /dev/urandom — util.c:rand_init() opens RANDFILE and dies on failure
+	select LIBDEVFS
+	select LIBDEVFS_AUTOMOUNT
+	select LIBUKRANDOM_DEVFS
+	# === Network stack (DNS = UDP:53, DHCP = UDP:67-68) ===
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	# (LWIP_* sub-options are in the defconfig — they live under `if LIBLWIP` and use LWIP_ prefix, not LIBLWIP_)
+	# uknetdev + virtio-net
+	select LIBUKNETDEV
+	select LIBUKNETDEV_SCRATCH_AREA
+	# Random source (for DNS transaction IDs)
+	select LIBUKRANDOM
+
+config APPDNSMASQ
+	bool "dnsmasq (DNS-only, single-process, poll backend)"
+	default y
+	depends on ARCH_X86_64 || ARCH_ARM_64
+	help
+	  dnsmasq ~2.92 in DNS-only / single-process / poll-backend mode on
+	  Unikraft. DHCP/TFTP/DNSSEC
+	  features are disabled at compile time. The daemon runs in foreground
+	  (--no-daemon) with --no-resolv to avoid needing /etc/resolv.conf.
+
+if APPDNSMASQ
+
+config APPDNSMASQ_DEFAULT_ARGS
+	string "Default dnsmasq arguments (used when -append is not set)"
+	default "dnsmasq --no-daemon --no-resolv --listen-address=0.0.0.0 --port=5353 --address=/test.local/10.0.2.15"
+	help
+	  When QEMU is invoked without -append, the unikernel falls back to
+	  these args. Notes:
+	    --no-daemon         stay in foreground (no fork)
+	    --no-resolv         do not read /etc/resolv.conf
+	    --listen-address    bind to all interfaces
+	    --port=5353         DNS port (non-privileged; avoids port 53 conflict)
+	    --address=...       static DNS response for test.local
+
+endif

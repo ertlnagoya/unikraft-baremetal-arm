@@ -1,0 +1,10 @@
+# rpi-vfs-port: cost of the file calls nginx makes per request, on Unikraft (vfsbench.c; rpi-nginx-port README §10)
+
+config APPRPIVFS
+	bool
+	default y
+
+config APPRPIVFS_RESULT
+	bool "Leave the results at the top of RAM (bare metal)"
+	default n
+	depends on KVM_VMM_RPI

@@ -1,0 +1,49 @@
+################################################################################
+# sqlite — SQLite + speedtest1 on a Cortex-M4 (QEMU mps2-an386)
+#
+# The sources are the ones rpi-sqlite-port fetches (same version and sha256,
+# ../rpi-sqlite-port/fetch-sources.sh). The SQLite definitions follow
+# rpi-sqlite-port. On nolibc, the OS layer differs: SQLITE_OS_OTHER with vfs.c
+# instead of the Unix VFS (there are no files and no POSIX layer). On musl
+# (defconfigs/*-musl), the Unix VFS is used as on the Pi 5.
+################################################################################
+
+$(eval $(call addlib_s,appsqlite,$(CONFIG_APPSQLITE)))
+
+APPSQLITE_SQLITE_SRC := $(APPSQLITE_BASE)/../../rpi-sqlite-port/src
+
+APPSQLITE_SRCS-y += $(APPSQLITE_SQLITE_SRC)/sqlite3.c
+APPSQLITE_SRCS-y += $(APPSQLITE_SQLITE_SRC)/speedtest1.c
+APPSQLITE_CINCLUDES-y += -I$(APPSQLITE_SQLITE_SRC)
+# nolibc only: the OS layer, file function stubs and math.h declarations
+ifneq ($(CONFIG_LIBMUSL),y)
+APPSQLITE_SRCS-y += $(APPSQLITE_BASE)/vfs.c
+APPSQLITE_SRCS-y += $(APPSQLITE_BASE)/glue.c
+APPSQLITE_CINCLUDES-y += -I$(APPSQLITE_BASE)/include
+endif
+
+# Same as rpi-sqlite-port
+APPSQLITE_CFLAGS-y += -D_GNU_SOURCE
+APPSQLITE_CFLAGS-y += -DSQLITE_OMIT_LOAD_EXTENSION
+APPSQLITE_CFLAGS-y += -DSQLITE_TEMP_STORE=3
+APPSQLITE_CFLAGS-y += -DSQLITE_DEFAULT_MEMSTATUS=0
+APPSQLITE_CFLAGS-y += -DSQLITE_OMIT_DEPRECATED
+APPSQLITE_CFLAGS-y += -DSQLITE_OMIT_AUTOINIT
+APPSQLITE_CFLAGS-y += -DSQLITE_DEFAULT_MMAP_SIZE=0
+APPSQLITE_CFLAGS-y += -DSQLITE_DEFAULT_LOCKING_MODE=1
+APPSQLITE_CFLAGS-y += -DSQLITE_DISABLE_LFS
+APPSQLITE_CFLAGS-y += -DSQLITE_OMIT_PROGRESS_CALLBACK
+APPSQLITE_CFLAGS-y += -DSQLITE_DQS=0
+APPSQLITE_CFLAGS-y += -DSQLITE_THREADSAFE=0
+# nolibc only, different from rpi-sqlite-port: no Unix VFS, no localtime() in nolibc,
+# no WAL (no shared memory). With musl, the definitions are the same as rpi-sqlite-port
+ifneq ($(CONFIG_LIBMUSL),y)
+APPSQLITE_CFLAGS-y += -DSQLITE_OS_OTHER=1
+APPSQLITE_CFLAGS-y += -DSQLITE_OMIT_LOCALTIME
+APPSQLITE_CFLAGS-y += -DSQLITE_OMIT_WAL
+endif
+
+APPSQLITE_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPSQLITE_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPSQLITE_CFLAGS-y += -Wno-format -Wno-implicit-function-declaration
+APPSQLITE_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow

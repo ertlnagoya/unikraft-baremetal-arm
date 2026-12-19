@@ -1,0 +1,666 @@
+Cortex-M4 (Armv7E-M) as a processor choice of the 32-bit Arm architecture.
+Thumb-2 and soft-float flags, the generic arch interface (uk/arch/arch.h) for Armv7-M,
+__isr and friends, uk/asm/ctx.h. The ARM-state division helpers are left out of Cortex-M4
+builds (libgcc and hardware divide are used).
+TLS for 32-bit Arm (arm/tls.c, AArch32 EABI variant 1 with an 8-byte TCB, derived from arm64/tls.c;
+like arm64, the TCB does not overlap the 8 bytes after the thread pointer when lib-musl asks for it).
+Context switch for Armv7-M (arm/ctx.S): enough for the cooperative scheduler (callee-saved
+registers and return address, no PendSV); ctx.c jumps with bx instead of the arm64 br.
+
+diff --git a/arch/arm/Makefile.uk b/arch/arm/Makefile.uk
+index 2e5ffdc..db9fe67 100644
+--- a/arch/arm/Makefile.uk
++++ b/arch/arm/Makefile.uk
+@@ -11,6 +11,9 @@ $(eval $(call addlib,libcontext))
+ 
+ LIBCONTEXT_CINCLUDES-y += -I$(UK_PLAT_COMMON_BASE)/include
+ LIBCONTEXT_SRCS-y += $(LIBCONTEXT_BASE)/ctx.c|isr
++# Armv7-M only for now (Thumb-2); there is no ARM-state version
++LIBCONTEXT_SRCS-$(CONFIG_MARCH_ARM32_CORTEXM4) += $(LIBCONTEXT_BASE)/arm/ctx.S|arm
+ LIBCONTEXT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBCONTEXT_BASE)/arm64/execenv.S|arm64
+ LIBCONTEXT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBCONTEXT_BASE)/arm64/ctx.S|arm64
+ LIBCONTEXT_SRCS-$(CONFIG_ARCH_ARM_64) += $(LIBCONTEXT_BASE)/arm64/tls.c|arm64
++LIBCONTEXT_SRCS-$(CONFIG_ARCH_ARM_32) += $(LIBCONTEXT_BASE)/arm/tls.c|arm
+diff --git a/arch/arm/arm/Config.uk b/arch/arm/arm/Config.uk
+index 8b4deab..51e4b48 100644
+--- a/arch/arm/arm/Config.uk
++++ b/arch/arm/arm/Config.uk
+@@ -9,6 +9,13 @@ config MARCH_ARM32_CORTEXA7
+ 	help
+ 		Compile for Cortex-A7 CPUs, no hardware FPU support
+ 
++config MARCH_ARM32_CORTEXM4
++	bool "Cortex-M4 (Armv7E-M, Thumb-2 only, no MMU)"
++	help
++		Compile for Cortex-M4 microcontrollers. Thumb-2 only, no MMU,
++		soft-float ABI. Experimental: needs a platform that sets up the
++		vector table and the stack (e.g. an external MPS2 platform)
++
+ config MARCH_ARM32_A20NEON
+ 	bool "Cortex A7: AllWinner A20"
+ 	help
+diff --git a/arch/arm/arm/Makefile.uk b/arch/arm/arm/Makefile.uk
+index 251f755..4fbc825 100644
+--- a/arch/arm/arm/Makefile.uk
++++ b/arch/arm/arm/Makefile.uk
+@@ -1,14 +1,32 @@
+ ARCHFLAGS     += -D__ARM_32__
+-ARCHFLAGS     += -marm
+ ISR_ARCHFLAGS += -D__ARM_32__
++ifeq ($(CONFIG_MARCH_ARM32_CORTEXM4),y)
++# M profile: Thumb-2 only, no ARM state
++ARCHFLAGS     += -mthumb -mcpu=cortex-m4 -mfloat-abi=soft
++ISR_ARCHFLAGS += -mthumb -mcpu=cortex-m4 -mfloat-abi=soft
++else
++ARCHFLAGS     += -marm
+ ISR_ARCHFLAGS += -marm
++endif
+ 
+ CINCLUDES   += -I$(CONFIG_UK_BASE)/arch/arm/arm/include
+ ASINCLUDES  += -I$(CONFIG_UK_BASE)/arch/arm/arm/include
+ CXXINCLUDES += -I$(CONFIG_UK_BASE)/arch/arm/arm/include
+ 
++CINCLUDES   += -I$(CONFIG_UK_BASE)/arch/include
++ASINCLUDES  += -I$(CONFIG_UK_BASE)/arch/include
++CXXINCLUDES += -I$(CONFIG_UK_BASE)/arch/include
++
++ifeq ($(CONFIG_MARCH_ARM32_CORTEXM4),y)
++CINCLUDES   += -I$(CONFIG_UK_BASE)/arch/armv7m/include
++ASINCLUDES  += -I$(CONFIG_UK_BASE)/arch/armv7m/include
++CXXINCLUDES += -I$(CONFIG_UK_BASE)/arch/armv7m/include
++endif
++
+ # Disable FPU for trap/exception/interrupt handlers
++ifneq ($(CONFIG_MARCH_ARM32_CORTEXM4),y)
+ ISR_ARCHFLAGS += -mfpu=none
++endif
+ 
+ # Set GCC flags for MARCH_ARM32_GENERICV7.
+ ifeq ($(CONFIG_MARCH_ARM32_GENERICV7),y)
+@@ -82,8 +100,12 @@ ARCHFLAGS     += -mcpu=cortex-a7 -mtune=cortex-a7 -mfpu=vfpv4-d16 -mfpu=neon-vfp
+ ISR_ARCHFLAGS += -mcpu=cortex-a7 -mtune=cortex-a7 -funsafe-math-optimizations
+ endif
+ 
++# The division helpers are written for the ARM state. Cortex-M4 has hardware
++# divide, and libgcc (linked by the platform) provides the 64-bit helpers
++ifneq ($(CONFIG_MARCH_ARM32_CORTEXM4),y)
+ $(eval $(call addlib,libarmmath))
+ LIBARMMATH_SRCS-$(CONFIG_ARCH_ARM_32) += $(CONFIG_UK_BASE)/arch/arm/arm/divsi3.S
+ LIBARMMATH_SRCS-$(CONFIG_ARCH_ARM_32) += $(CONFIG_UK_BASE)/arch/arm/arm/ldivmod.S
+ LIBARMMATH_SRCS-$(CONFIG_ARCH_ARM_32) += $(CONFIG_UK_BASE)/arch/arm/arm/ldivmod_helper.c
+ LIBARMMATH_SRCS-$(CONFIG_ARCH_ARM_32) += $(CONFIG_UK_BASE)/arch/arm/arm/qdivrem.c
++endif
+diff --git a/arch/arm/arm/ctx.S b/arch/arm/arm/ctx.S
+new file mode 100644
+index 0000000..87e0af3
+--- /dev/null
++++ b/arch/arm/arm/ctx.S
+@@ -0,0 +1,118 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Context switch for Armv7-M (Thumb-2), the counterpart of arm64/ctx.S.
++ *
++ * Only what the cooperative scheduler needs: the switch happens inside a
++ * function call, so the callee-saved registers (r4-r11) and the return
++ * address are enough; no PendSV and no exception frame. The FPU is not used
++ * (soft-float). ukarch_rstack_push() leaves values in 8-byte slots.
++ */
++#include <uk/arch/ctx.h>
++
++	.syntax unified
++	.thumb
++	.text
++
++	/* Wipe the argument, scratch and callee-saved registers, then continue
++	 * with the function left on the stack (one of the _ctx_arm_call*)
++	 */
++	.globl _ctx_arm_clearregs
++	.type _ctx_arm_clearregs, %function
++	.thumb_func
++_ctx_arm_clearregs:
++	movs	r0, #0
++	movs	r1, #0
++	movs	r2, #0
++	movs	r3, #0
++	movs	r4, #0
++	movs	r5, #0
++	movs	r6, #0
++#if __OMIT_FRAMEPOINTER__
++	movs	r7, #0	/* r7 is the Thumb frame pointer otherwise */
++#endif
++	mov	r8, r0
++	mov	r9, r0
++	mov	r10, r0
++	mov	r11, r0
++	mov	r12, r0
++	ldr	lr, [sp], #8
++	bx	lr
++	.size _ctx_arm_clearregs, . - _ctx_arm_clearregs
++
++	/* Enter the function left on the stack with 0 to 3 arguments, which
++	 * were pushed after it (so they come off first, the last one first).
++	 * LR is cleared: an entry function must not return
++	 */
++	.macro	ctx_call_tail
++#if !__OMIT_FRAMEPOINTER__
++	movs	r7, #0
++#endif
++	ldr	r12, [sp], #8
++	mov	lr, #0
++	bx	r12
++	.endm
++
++	.globl _ctx_arm_call0
++	.type _ctx_arm_call0, %function
++	.thumb_func
++_ctx_arm_call0:
++	ctx_call_tail
++	.size _ctx_arm_call0, . - _ctx_arm_call0
++
++	.globl _ctx_arm_call1
++	.type _ctx_arm_call1, %function
++	.thumb_func
++_ctx_arm_call1:
++	ldr	r0, [sp], #8
++	ctx_call_tail
++	.size _ctx_arm_call1, . - _ctx_arm_call1
++
++	.globl _ctx_arm_call2
++	.type _ctx_arm_call2, %function
++	.thumb_func
++_ctx_arm_call2:
++	ldr	r1, [sp], #8
++	ldr	r0, [sp], #8
++	ctx_call_tail
++	.size _ctx_arm_call2, . - _ctx_arm_call2
++
++	.globl _ctx_arm_call3
++	.type _ctx_arm_call3, %function
++	.thumb_func
++_ctx_arm_call3:
++	ldr	r2, [sp], #8
++	ldr	r1, [sp], #8
++	ldr	r0, [sp], #8
++	ctx_call_tail
++	.size _ctx_arm_call3, . - _ctx_arm_call3
++
++	/* void ukarch_ctx_switch(struct ukarch_ctx *store, struct ukarch_ctx *load)
++	 * struct ukarch_ctx is { ip, sp }. r3 is pushed only to keep the stack
++	 * 8-byte aligned (10 registers)
++	 */
++	.globl ukarch_ctx_switch
++	.type ukarch_ctx_switch, %function
++	.thumb_func
++ukarch_ctx_switch:
++	push	{r3-r11, lr}
++	adr	r2, 1f
++	orr	r2, r2, #1		/* resume in Thumb state */
++	str	r2, [r0, #UKARCH_CTX_OFFSETOF_IP]
++	mov	r3, sp
++	str	r3, [r0, #UKARCH_CTX_OFFSETOF_SP]
++	ldr	r3, [r1, #UKARCH_CTX_OFFSETOF_SP]
++	mov	sp, r3
++	ldr	r2, [r1, #UKARCH_CTX_OFFSETOF_IP]
++	bx	r2
++	.align	2
++1:	pop	{r3-r11, pc}
++	.size ukarch_ctx_switch, . - ukarch_ctx_switch
++
++	/* Loading a full execution environment (used by exception-handler
++	 * trampolines, e.g. for signals) is not implemented on Armv7-M
++	 */
++	.globl ukarch_execenv_load
++	.type ukarch_execenv_load, %function
++	.thumb_func
++ukarch_execenv_load:
++	udf	#0xfe
++	.size ukarch_execenv_load, . - ukarch_execenv_load
+diff --git a/arch/arm/arm/include/uk/asm/compiler.h b/arch/arm/arm/include/uk/asm/compiler.h
+index fa185aa..5985df6 100644
+--- a/arch/arm/arm/include/uk/asm/compiler.h
++++ b/arch/arm/arm/include/uk/asm/compiler.h
+@@ -33,3 +33,13 @@
+ 
+ /* Architecture-specific compiler definitions */
+ 
++
++/* Code that may run in exception context. The Cortex-M4 build is soft-float,
++ * so there are no FPU registers to keep out of it; on the Cortex-A builds
++ * the ISR flags (-mfpu=none) are passed per file instead
++ */
++#define __isr
++
++#define __no_pauth
++#define __no_bti
++#define __no_branch_protection
+diff --git a/arch/arm/arm/include/uk/asm/ctx.h b/arch/arm/arm/include/uk/asm/ctx.h
+new file mode 100644
+index 0000000..fcfb9a9
+--- /dev/null
++++ b/arch/arm/arm/include/uk/asm/ctx.h
+@@ -0,0 +1,43 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Context helpers for 32-bit Arm (derived from the arm64 version) */
++#include <uk/essentials.h>
++#include <uk/lcpu.h>
++
++#ifndef __UKARCH_CTX_H__
++#error Do not include this header directly
++#endif
++
++/* AAPCS: the stack is 8-byte aligned at public interfaces */
++#define UKARCH_SP_ALIGN		8
++#define UKARCH_SP_ALIGN_MASK	(UKARCH_SP_ALIGN - 1)
++
++/* Auxiliary stack pointer needs to be aligned to UK_LCPU_ECTX_ALIGN */
++#define UKARCH_AUXSP_ALIGN	UK_LCPU_ECTX_ALIGN
++#define UKARCH_AUXSP_ALIGN_MASK	(UKARCH_AUXSP_ALIGN - 1)
++
++#if !__ASSEMBLY__
++#define ukarch_rstack_push(sp, value)			\
++	({						\
++		unsigned long __sp__ = (sp);		\
++		__sp__ -= ALIGN_UP(sizeof(value),	\
++				  UKARCH_SP_ALIGN);	\
++		*((typeof(value) *) __sp__) = (value);	\
++		__sp__;					\
++	})
++
++#define ukarch_rstack_push_packed(sp, value)		\
++	({						\
++		unsigned long __sp__ = (sp);		\
++		__sp__ -= sizeof(value);		\
++		*((typeof(value) *) __sp__) = (value);	\
++		__sp__;					\
++	})
++
++#define ukarch_gen_sp(base, len)					\
++	({								\
++		unsigned long __sp__ = (unsigned long) (base)		\
++			+ (unsigned long) (len);			\
++		__sp__ &= ~((unsigned long) UKARCH_SP_ALIGN_MASK);	\
++		__sp__;							\
++	})
++#endif /* !__ASSEMBLY__ */
+diff --git a/arch/arm/arm/tls.c b/arch/arm/arm/tls.c
+new file mode 100644
+index 0000000..33647e0
+--- /dev/null
++++ b/arch/arm/arm/tls.c
+@@ -0,0 +1,290 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/*
++ * Authors: Florian Schmidt <florian.schmidt@neclab.eu>
++ *          Cyril Soldani <cyril.soldani@uliege.be>
++ *          Simon Kuenzer <simon@unikraft.io>
++ *          Robert Kuban <robert.kuban@opensynergy.com>
++ *
++ * Copyright (c) 2019, NEC Europe Ltd., NEC Corporation. All rights reserved.
++ * Copyright (c) 2021, University of Liège. All rights reserved.
++ * Copyright (c) 2022, NEC Laboratories Europe GmbH, NEC Corporation.
++ *                     All rights reserved.
++ * Copyright (c) 2022, OpenSynergy GmbH All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ * 3. Neither the name of the copyright holder nor the names of its
++ *    contributors may be used to endorse or promote products derived from
++ *    this software without specific prior written permission.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
++ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ */
++
++/* 32-bit Arm (AArch32 EABI, TLS variant 1) version of arm64/tls.c.
++ *
++ * The layout is the same as on AArch64 except that the TCB block the ABI
++ * reserves after the thread pointer is 8 bytes (two words) instead of 16,
++ * and the TLS segment is aligned to 8 bytes. The comments below were written
++ * for AArch64; read 16 as 8. On Armv7-M the thread pointer has no register:
++ * compiled code calls __aeabi_read_tp, which the platform provides.
++ */
++
++#ifndef CONFIG_LIBCONTEXT_CLEAR_TBSS
++#define CONFIG_LIBCONTEXT_CLEAR_TBSS 1
++#endif /* CONFIG_LIBCONTEXT_CLEAR_TBSS */
++
++#include <string.h>
++
++#include <uk/arch/types.h>
++#include <uk/arch/tls.h>
++#include <uk/assert.h>
++#include <uk/essentials.h>
++#include <uk/print.h>
++#include <uk/print/hexdump.h>
++
++/*
++ * Aarch64 ABI requires 16 bytes of space after the tlsp as part of the TCB.
++ * NOTE: Some libraries, such as older versions of musl, reserve this space
++ *       when using this TLS API. You can find more information here:
++ *       https://www.openwall.com/lists/musl/2018/02/09/7
++ *
++ * Newer versions of musl, however, simply ignore this block of 16 bytes
++ * described by the ABI and expect the tlsp to point just at the end of
++ * the TCB. More details can be found here:
++ * https://www.openwall.com/lists/musl/2018/06/01/14
++ *
++ * Therefore, when such libraries are used, they can call the makefile rule
++ * `aarch64_no_reserved_tcb_overlap` which sets a macro if the library
++ * **does not** expect a 16 bytes reserved block as part of the TCB,
++ *  as is the case with newer versions of musl.
++ */
++#define ARM32_RESERVED 8
++
++#ifdef CONFIG_AARCH64_NO_TCB_OVERLAP /* set by lib-musl for 32-bit Arm too */
++#define ARM32_TCB_OVERLAP 0
++#else
++#define ARM32_TCB_OVERLAP ARM32_RESERVED
++#endif
++
++#ifndef __UKARCH_TLS_HAVE_TCB__
++#ifndef TCB_SIZE
++#define TCB_SIZE ARM32_RESERVED
++#endif /* !TCB_SIZE */
++#endif /* !__UKARCH_TLS_HAVE_TCB__ */
++
++UK_CTASSERT(TCB_SIZE >= ARM32_RESERVED);
++
++extern char _tls_start[], _etdata[], _tls_end[];
++
++/*
++ * This file implements a static exec TLS layout
++ * (variant 2 with one static TLS block).
++ *
++ *             +-------------------------+ \
++ *             | / PADDING 1 / / / / / / | |
++ *    tcbp --> +-------------------------+ |  \
++ *             |                         | |  |
++ *             | Custom TCB format       | |   > Thread Control Block (TCB)
++ *             | (might be used          | |  |  (length: TCB_SIZE)
++ *             |  by a libC)             | |  |
++ *       tlsp -+-> ARM32_TCB_OVERLAP   | |  |
++ *          |  +-------------------------+ |  /
++ * data_off<   | / PADDING 2 / / / / / / |  > tls_area_size()
++ *          \->+-------------------------+ |  \
++ *             |                         | |  |
++ *             | .tdata                  | |  |
++ *             |                         | |   > Static TLS block
++ *             + - - - - - - - - - - - - + |  |
++ *             |                         | |  |
++ *             | .tbss                   | |  |
++ *             |                         | |  |
++ *             +-------------------------+ /  /
++ *
++ * Note: ukarch_tlsp_get() points to the last ARM32_TCB_OVERLAP bytes of
++ *       TCB of the thread; ARM32 ABI requires the tlsp to point to 2
++ *       pointers (16 bytes): the pointer to the DTV and the
++ *       implementation specific pointer.
++ *
++ *       In reality, this 16 bytes area is never used by the compiler
++ *       generated code, so eg. Old versions of musl use it for the
++ *       last member(s) of the TCB, meanwhile newer versions completely
++ *	 ignore it and do not consider it as part of the TCB.
++ */
++
++/*
++ * The TLS area alignment is usually read from the ELF header (p_align of the
++ * TLS section).
++ * WARNING: It NEEDS to match, as aarch64 uses the alignment at link time to
++ * calculate the offset from the tlsp.
++ */
++#define TLS_AREA_ALIGN 8
++
++static __sz tls_data_offset(void)
++{
++	/*
++	 * The distance between tlsp and the start of the initial TLS segment
++	 * is: max(16, p_align)
++	 * (source:
++	 *  https://fuchsia.dev/fuchsia-src/development/kernel/threads/tls)
++	 */
++	return (ARM32_RESERVED > TLS_AREA_ALIGN)
++		? ARM32_RESERVED
++		: TLS_AREA_ALIGN;
++}
++
++static __sz tls_padding_2_size(void)
++{
++	/*
++	 * The tlsp points to the mandatory 16 bytes block, padding 2 fills the
++	 * rest of it. The size of this padding is therefore determined by the
++	 * ABI.
++	 */
++	return tls_data_offset() - ARM32_TCB_OVERLAP;
++}
++
++static __sz tls_tdata_size(void)
++{
++	return (__uptr) _etdata  - (__uptr) _tls_start;
++}
++static __sz tls_tbss_size(void)
++{
++	return (__uptr) _tls_end - (__uptr) _etdata;
++}
++
++static __sz tls_padding_1_size(void)
++{
++	/* We do not control:
++	 * - TCB_SIZE
++	 * - TLS_AREA_ALIGN
++	 * - and therefore size of padding 2
++	 * Adding tls_data_offset does not break alignment, so we can just align
++	 * tlsp. This padding rounds up the size of the TCB before tlsp.
++	 */
++	const __sz tcb_before_tlsp = TCB_SIZE - ARM32_TCB_OVERLAP;
++
++	return ALIGN_UP(tcb_before_tlsp, TLS_AREA_ALIGN) - tcb_before_tlsp;
++}
++
++__sz ukarch_tls_area_align(void)
++{
++	return TLS_AREA_ALIGN;
++}
++
++__sz ukarch_tls_area_size(void)
++{
++	return tls_padding_1_size()
++		+ ukarch_tls_tcb_size()
++		+ tls_padding_2_size()
++		+ tls_tdata_size()
++		+ tls_tbss_size();
++}
++
++/* area to arch pointer (tidr_el0) */
++__uptr ukarch_tls_tlsp(void *tls_area)
++{
++	/*
++	 * arch pointer points to the last
++	 * ARM32_TCB_OVERLAP bytes of the TCB
++	 */
++	return ((__uptr) tls_area)
++		+ tls_padding_1_size()
++		+ ukarch_tls_tcb_size()
++		- ARM32_TCB_OVERLAP;
++}
++
++/* arch pointer (tidr_el0) to area */
++void *ukarch_tls_area_get(__uptr tlsp)
++{
++	/* inverse of ukarch_tls_tlsp */
++	return (void *) (tlsp
++		+ ARM32_TCB_OVERLAP
++		- ukarch_tls_tcb_size()
++		- tls_padding_1_size());
++}
++
++/* arch pointer to tcb pointer */
++void *ukarch_tls_tcb_get(__uptr tlsp)
++{
++	return (void *) (tlsp
++		+ ARM32_TCB_OVERLAP
++		- ukarch_tls_tcb_size());
++}
++
++__sz ukarch_tls_tcb_size(void)
++{
++	return TCB_SIZE;
++}
++
++void ukarch_tls_area_init(void *tls_area)
++{
++	UK_ASSERT(IS_ALIGNED((__uptr) tls_area, ukarch_tls_area_align()));
++	uk_pr_debug("tls_area_init: target: %p (%"__PRIsz" bytes)\n",
++		    tls_area, ukarch_tls_area_size());
++
++	__u8 *writepos = tls_area;
++
++	/* padding 1 */
++	uk_pr_debug("tls_area_init: pad: %"__PRIsz" bytes\n",
++		    tls_padding_1_size());
++#if CONFIG_LIBCONTEXT_CLEAR_TBSS
++	memset(writepos, 0x0, tls_padding_1_size());
++#endif /* CONFIG_LIBCONTEXT_CLEAR_TBSS */
++	writepos += tls_padding_1_size();
++
++	/* TCB */
++	uk_pr_debug("tls_area_init: tcb: %"__PRIsz" bytes\n",
++		    ukarch_tls_tcb_size());
++	UK_ASSERT(ukarch_tls_tcb_get(ukarch_tls_tlsp(tls_area)) == writepos);
++#if CONFIG_UKARCH_TLS_HAVE_TCB
++	ukarch_tls_tcb_init(writepos);
++#else /* !CONFIG_UKARCH_TLS_HAVE_TCB */
++	memset(writepos, 0x0, ukarch_tls_tcb_size());
++#endif /*!CONFIG_UKARCH_TLS_HAVE_TCB */
++	writepos += ukarch_tls_tcb_size();
++	UK_ASSERT(ukarch_tls_tlsp(tls_area) ==
++		  ((__uptr) writepos) - ARM32_TCB_OVERLAP);
++
++	/* padding 2 */
++	uk_pr_debug("tls_area_init: pad: %"__PRIsz" bytes\n",
++		    tls_padding_2_size());
++#if CONFIG_LIBCONTEXT_CLEAR_TBSS
++	memset(writepos, 0x0, tls_padding_2_size());
++#endif /* CONFIG_LIBCONTEXT_CLEAR_TBSS */
++	writepos += tls_padding_2_size();
++
++	/* .tdata */
++	uk_pr_debug("tls_area_init: copy (.tdata): %"__PRIsz" bytes\n",
++		    tls_tdata_size());
++	UK_ASSERT(IS_ALIGNED((__uptr) writepos, ukarch_tls_area_align()));
++	memcpy(writepos, _tls_start, tls_tdata_size());
++	writepos += tls_tdata_size();
++
++	/* .tbss */
++	uk_pr_debug("tls_area_init: uninitialized (.tbss): %"__PRIsz" bytes\n",
++		    tls_tdata_size());
++#if CONFIG_LIBCONTEXT_CLEAR_TBSS
++	memset(writepos, 0x0, tls_tbss_size());
++#endif /* CONFIG_LIBCONTEXT_CLEAR_TBSS */
++	writepos += tls_tbss_size();
++
++	UK_ASSERT(ukarch_tls_area_size() ==
++		  (__sz) (writepos - (__u8 *) tls_area));
++	uk_hexdumpCk(UK_PRINT_KLVL_DEBUG, tls_area, ukarch_tls_area_size());
++}
+diff --git a/arch/arm/ctx.c b/arch/arm/ctx.c
+index 70eeeb4..55b8949 100644
+--- a/arch/arm/ctx.c
++++ b/arch/arm/ctx.c
+@@ -224,7 +224,11 @@ void ukarch_ctx_jump(struct ukarch_ctx *ctx)
+ 
+ 	__asm__ __volatile__(
+ 		"mov	sp, %0\n"
++#if defined(__ARM_32__)
++		"bx	%1\n"	/* ip carries the Thumb bit */
++#else
+ 		"br	%1\n"
++#endif
+ 		:
+ 		: "r" (ctx->sp), "r" (ctx->ip)
+ 		:
+diff --git a/arch/armv7m/include/uk/arch/arch.h b/arch/armv7m/include/uk/arch/arch.h
+new file mode 100644
+index 0000000..588981f
+--- /dev/null
++++ b/arch/armv7m/include/uk/arch/arch.h
+@@ -0,0 +1,65 @@
++/* SPDX-License-Identifier: BSD-3-Clause */
++/* Generic architecture interface for Armv7-M (Cortex-M3/M4/M7) */
++#ifndef __UK_ARCH_H__
++#error "Do not include this header directly"
++#endif
++
++#include <uk/arch/types.h>
++#include <uk/essentials.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#if !__ASSEMBLY__
++
++static inline void uk_arch_mb(void)
++{
++	__asm__ __volatile__("dsb" : : : "memory");
++}
++
++static inline void uk_arch_rmb(void)
++{
++	__asm__ __volatile__("dsb" : : : "memory");
++}
++
++static inline void uk_arch_wmb(void)
++{
++	__asm__ __volatile__("dsb" : : : "memory");
++}
++
++static inline __u64 uk_arch_read_sp(void)
++{
++	__u32 sp;
++
++	__asm__ __volatile__("mov %0, sp" : "=r"(sp));
++	return sp;
++}
++
++static inline void uk_arch_spinwait(void)
++{
++	__asm__ __volatile__("yield");
++}
++
++static inline
++void __noreturn uk_arch_jump_to_with_arg(__u64 sp, __u64 ip, __u64 arg)
++{
++	__asm__ __volatile__("mov sp, %0\n"
++			     "mov r0, %2\n"
++			     "bx %1\n"
++			     : : "r"((__u32)sp), "r"((__u32)ip | 1),
++			       "r"((__u32)arg) : "r0", "memory");
++	__builtin_unreachable();
++}
++
++static inline
++void __noreturn uk_arch_jump_to(__u64 sp, __u64 entry)
++{
++	uk_arch_jump_to_with_arg(sp, entry, 0);
++}
++
++#endif /* !__ASSEMBLY__ */
++
++#ifdef __cplusplus
++}
++#endif

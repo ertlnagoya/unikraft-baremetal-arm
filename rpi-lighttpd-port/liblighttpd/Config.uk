@@ -1,0 +1,68 @@
+# rpi-lighttpd-port/liblighttpd: the configuration of the KVM version of lighttpd-port with the selects of virtio, of the binary
+# buddy allocator and of the -initrd file system removed (bare-metal rpi has no PCI; the network driver, the allocator and the
+# embedded initrd are chosen in the defconfig). Otherwise the same as lighttpd-port
+### Invisible option for dependencies (selected from APPLIGHTTPD)
+config APPLIGHTTPD_DEPENDENCIES
+	bool
+	default y
+	# C library
+	select LIBMUSL
+	# Boot, debug, alloc
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	# Linux ABI shim
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	# Process / signal — lighttpd uses signal handlers
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	# Time
+	select LIBPOSIX_TIME
+	# Memory — mmap for file serving
+	select LIBUKMMAP
+	# Filesystem — config file, docroot, logs.
+	# lighttpd.conf is shipped via -initrd CPIO and mounted at / by VFSCORE_AUTOMOUNT_CI_INITRD.
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBUKCPIO
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	# Console
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	# poll — lighttpd event backend (force poll since lwip has no epoll)
+	select LIBPOSIX_POLL
+	# === Network stack ===
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	# uknetdev + virtio-net
+	select LIBUKNETDEV
+	select LIBUKNETDEV_SCRATCH_AREA
+	# Random source
+	select LIBUKRANDOM
+
+config APPLIGHTTPD
+	bool "lighttpd (HTTP-only, single-process, poll backend)"
+	default y
+	depends on ARCH_X86_64 || ARCH_ARM_64
+	help
+	  lighttpd 1.4.76 in HTTP-only / single-process / poll-backend mode on
+	  Unikraft. Single-process HTTP server — no fork/exec required.
+	  Statically links mod_indexfile, mod_staticfile, mod_dirlisting, and
+	  mod_access. PCRE / OpenSSL / zlib are disabled.
+
+if APPLIGHTTPD
+
+config APPLIGHTTPD_DEFAULT_ARGS
+	string "Default lighttpd arguments (used when -append is not set)"
+	default "lighttpd -D -f /etc/lighttpd.conf"
+	help
+	  lighttpd -D runs in foreground (no daemon mode).
+	  -f specifies the config file path inside the initrd CPIO.
+
+endif

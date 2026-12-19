@@ -1,0 +1,151 @@
+diff --git a/plat/common/include/arm/arm64/el2.S b/plat/common/include/arm/arm64/el2.S
+index ddbb58e..f7da5cf 100644
+--- a/plat/common/include/arm/arm64/el2.S
++++ b/plat/common/include/arm/arm64/el2.S
+@@ -89,3 +89,13 @@
+ 	eret
+ .Lel2_to_el1_done\@:
+ .endm
++
++/* PSCI SYSTEM_RESET by a raw SMC, for KVM_DEBUG_RESET_AT. Does not return. */
++.macro psci_reset_smc
++	movz	w0, #0x0009
++	movk	w0, #0x8400, lsl #16		/* PSCI SYSTEM_RESET */
++	smc	#0
++.Lpsci_reset_smc_hang\@:
++	wfe
++	b	.Lpsci_reset_smc_hang\@
++.endm
+diff --git a/plat/kvm/Config.uk b/plat/kvm/Config.uk
+index fc9acf6..0216233 100644
+--- a/plat/kvm/Config.uk
++++ b/plat/kvm/Config.uk
+@@ -156,6 +156,27 @@ config KVM_VMM_RPI
+ endchoice
+ endif
+ 
++config KVM_DEBUG_RESET_AT
++	int "Debug: reset at boot checkpoint (0 = off)"
++	depends on ARCH_ARM_64 && !KVM_BOOT_PROTO_EFI_STUB
++	default 0
++	help
++		Locate where the boot stops on a machine without a console:
++		at the chosen checkpoint, issue PSCI SYSTEM_RESET by a raw SMC
++		(no library, no device tree). If the machine comes back, the
++		boot got that far.
++
++		1  first instruction of the image (EL2 on bare metal)
++		2  after dropping to EL1
++		21 after the cache maintenance of the image
++		22 after relocation (MMU still off)
++		23 after setting VBAR_EL1, just before enabling the MMU
++		3  after relocation and enabling the MMU
++		4  after early init (DTB parsed, console registered)
++		5  after the interrupt controller and boot CPU init
++		6  start of main() (application, if it supports it)
++		7  after the first timed sleep (application, if it supports it)
++
+ config KVM_VMM_QEMU_ISA_DEBUG_EXIT
+ 	bool "Use QEMU isa-debug-exit device for shutdown"
+ 	depends on LIBUKPM
+diff --git a/plat/kvm/arm/entry64.S b/plat/kvm/arm/entry64.S
+index 0ef2d07..27ac13b 100644
+--- a/plat/kvm/arm/entry64.S
++++ b/plat/kvm/arm/entry64.S
+@@ -65,6 +65,9 @@ _libkvmplat_boot_el:
+ 
+ .text
+ ENTRY(_libkvmplat_entry)
++#if CONFIG_KVM_DEBUG_RESET_AT == 1
++	psci_reset_smc
++#endif
+ 
+ #ifdef CONFIG_KVM_BOOT_PROTO_LXBOOT
+ 	mov x25, x0 /* preserve dtb addr */
+@@ -74,6 +77,9 @@ ENTRY(_libkvmplat_entry)
+ 	 * for _libkvmplat_boot_el.
+ 	 */
+ 	el2_to_el1 x24, x9, x10
++#if CONFIG_KVM_DEBUG_RESET_AT == 2
++	psci_reset_smc
++#endif
+ 
+ #ifdef CONFIG_FPSIMD
+ 	/* Enable fp/simd support */
+@@ -125,6 +131,9 @@ ENTRY(_libkvmplat_entry)
+ 	bl	invalidate_dcache_range
+ #endif /* CONFIG_LIBUKRELOC */
+ 1:
++#if CONFIG_KVM_DEBUG_RESET_AT == 21
++	psci_reset_smc
++#endif
+ 	/* Set the boot stack.Invalidate the corresponding cache lines to
+ 	 * avoid stale cache contents shadowing our changes once the MMU
+ 	 * and D-cache are enabled.
+@@ -143,13 +152,22 @@ ENTRY(_libkvmplat_entry)
+ 	mov     x0, xzr
+ 	mov     x1, xzr
+ 	bl      do_uk_reloc
++#if CONFIG_KVM_DEBUG_RESET_AT == 22
++	psci_reset_smc
++#endif
+ 
+ 	/* Setup exception vector table address before enable MMU */
+ 	ur_addr  x29, vector_table
+ 	msr VBAR_EL1, x29
++#if CONFIG_KVM_DEBUG_RESET_AT == 23
++	psci_reset_smc
++#endif
+ 
+ 	/* Enable the mmu */
+ 	bl start_mmu
++#if CONFIG_KVM_DEBUG_RESET_AT == 3
++	psci_reset_smc
++#endif
+ 
+ 	/* Set TPIDR_EL1 for BSP (idx=0): base + 0 * size = base */
+ 	ur_addr	x1, _uk_pcpuvar_base
+diff --git a/plat/kvm/arm/setup.c b/plat/kvm/arm/setup.c
+index 7de24aa..639ce32 100644
+--- a/plat/kvm/arm/setup.c
++++ b/plat/kvm/arm/setup.c
+@@ -51,6 +51,22 @@
+ extern __u64 _libkvmplat_boot_el;
+ #endif /* !CONFIG_KVM_BOOT_PROTO_EFI_STUB */
+ 
++#if CONFIG_KVM_DEBUG_RESET_AT
++/* PSCI SYSTEM_RESET by a raw SMC (see KVM_DEBUG_RESET_AT) */
++static inline void debug_reset_at(int checkpoint)
++{
++	register unsigned long x0 __asm__("x0") = 0x84000009;
++
++	if (checkpoint != CONFIG_KVM_DEBUG_RESET_AT)
++		return;
++	__asm__ __volatile__("smc #0" : "+r" (x0) : : "memory");
++	for (;;)
++		__asm__ __volatile__("wfe");
++}
++#else /* !CONFIG_KVM_DEBUG_RESET_AT */
++#define debug_reset_at(checkpoint) do { } while (0)
++#endif /* !CONFIG_KVM_DEBUG_RESET_AT */
++
+ /* At this point we expect that the C runtime is configured and that
+  * bootcode has enabled all CPU features used by compiled code.
+  */
+@@ -65,6 +81,7 @@ void __no_pauth _ukplat_entry(void)
+ 		UK_CRASH("Could not retrieve bootinfo\n");
+ 
+ 	uk_boot_early_init(bi);
++	debug_reset_at(4);
+ 
+ #if !CONFIG_KVM_BOOT_PROTO_EFI_STUB
+ 	uk_pr_info("Entered at EL%lu%s\n", _libkvmplat_boot_el,
+@@ -123,6 +140,8 @@ void __no_pauth _ukplat_entry(void)
+ 		UK_CRASH("SMP initialization failed: %d.\n", rc);
+ #endif /* CONFIG_HAVE_SMP */
+ 
++	debug_reset_at(5);
++
+ 	/*
+ 	 * Switch away from the bootstrap stack as early as possible.
+ 	 */

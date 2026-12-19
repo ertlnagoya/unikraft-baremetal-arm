@@ -1,0 +1,77 @@
+# rpi-redis-port/libredis: the configuration of the KVM version of redis-port with the selects of virtio-net and virtio-pci
+# and of the binary buddy allocator removed (bare-metal rpi has no PCI; the network driver and the allocator are chosen in the
+# defconfig). Otherwise the same as redis-port
+### Invisible option for dependencies (selected from APPREDIS)
+config APPREDIS_DEPENDENCIES
+	bool
+	default y
+	# C library
+	select LIBMUSL
+	# Boot, debug, alloc
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	# Linux ABI shim
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	# Process / signal — Redis installs many handlers (HUP, INT, TERM, USR1)
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBPOSIX_PROCESS_MULTITHREADING
+	# Threads + futex — Redis uses bio threads and IO threads
+	select LIBPOSIX_FUTEX
+	select LIBUKSCHED
+	select LIBUKSCHEDCOOP
+	# Time
+	select LIBPOSIX_TIME
+	# Memory — Redis uses mmap (e.g. for jemalloc replacement libc here),
+	# AND mprotect for stack guard (we stub mprotect)
+	select LIBUKMMAP
+	# Filesystem (for AOF / RDB even if we disable persistence)
+	select LIBUKFS
+	select LIBVFSCORE
+	select LIBVFSCORE_AUTOMOUNT_CI
+	select LIBVFSCORE_AUTOMOUNT_CI_RAMFS
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	# Console
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	# poll/select
+	select LIBPOSIX_POLL
+	# === Network stack ===
+	select LIBPOSIX_SOCKET
+	select LIBLWIP
+	select LIBUKNETDEV
+	select LIBUKNETDEV_SCRATCH_AREA
+	# Random source (Redis uses for hash key salting)
+	select LIBUKRANDOM
+
+config APPREDIS
+	bool "redis-server + vendored deps (lua, hiredis, hdr_histogram, fpconv)"
+	default y
+	depends on ARCH_X86_64 || ARCH_ARM_64
+	help
+	  Redis 7.4.5 with vendored deps (Lua 5.1, hiredis, hdr_histogram,
+	  fpconv) on Unikraft.
+
+	  Memory allocator: libc (Unikraft's ukallocbbuddy via musl). Jemalloc
+	  is excluded.
+
+	  Persistence: disabled at runtime (`save ""`, `appendonly no`,
+	  `repl-diskless-sync no`) to avoid fork().
+
+if APPREDIS
+
+config APPREDIS_DEFAULT_ARGS
+	string "Default redis-server arguments (used when -append is not set)"
+	default "redis-server --port 6379 --bind 0.0.0.0 --protected-mode no --daemonize no"
+	help
+	  Default args. The full no-fork suite (--save, --appendonly,
+	  --repl-diskless-sync) is appended at runtime by run-hvf.command,
+	  because nested quotes break kconfig string parsing.
+
+endif

@@ -1,0 +1,23 @@
+Compile heap_init() only with LIBUKBOOT_INITALLOC. With INITNOALLOC and LIBUKALLOC
+selected by another library, uk_alloc_init() is not declared and boot.c does not compile.
+
+diff --git a/lib/ukboot/boot.c b/lib/ukboot/boot.c
+index abbb394..5a004aa 100644
+--- a/lib/ukboot/boot.c
++++ b/lib/ukboot/boot.c
+@@ -117,6 +117,7 @@ struct uk_semaphore main_sema;
+ static struct uk_vas kernel_vas;
+ #endif /* CONFIG_LIBUKBOOT_HEAP_BASE && CONFIG_LIBUKVMEM */
+ 
++#if CONFIG_LIBUKBOOT_INITALLOC
+ static struct uk_alloc *heap_init()
+ {
+ 	struct uk_alloc *a = NULL;
+@@ -232,6 +233,7 @@ static struct uk_alloc *heap_init()
+ 
+ 	return a;
+ }
++#endif /* CONFIG_LIBUKBOOT_INITALLOC */
+ 
+ #if CONFIG_LIBPOSIX_ENVIRON
+ extern char **environ;

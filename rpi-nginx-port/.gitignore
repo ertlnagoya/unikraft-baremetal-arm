@@ -1,0 +1,9 @@
+build/
+build-artifacts/
+initrd.cpio
+root/html/1m.bin
+root/logs/
+native/nginx
+libnginx/src
+# Scripts and recordings for the video (separate work. Added once in e183f2f, removed from the repository on 2026-10-26)
+video/

@@ -1,0 +1,16 @@
+### Invisible option for dependencies
+config APPSQLITE_DEPENDENCIES
+	bool
+	default y
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+
+config APPSQLITE
+	bool "sqlite (speedtest1)"
+	default y
+	depends on ARCH_ARM_32
+	help
+	  SQLite 3.46.1 and speedtest1 with the database in memory (--memdb).
+	  SQLite allocates with malloc from the Unikraft allocator. On nolibc,
+	  the OS layer is the small VFS in vfs.c; on musl, the Unix VFS.

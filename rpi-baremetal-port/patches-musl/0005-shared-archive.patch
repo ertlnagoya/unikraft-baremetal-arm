@@ -1,0 +1,18 @@
+Use the musl release archive in lib-musl's own directory when there is one (tools/fetch-lib-sources.sh puts it there), instead of
+downloading it into every build directory. Without it, the download works as before.
+
+--- a/Makefile.uk
++++ b/Makefile.uk
+@@ -67,7 +67,12 @@
+ LIBMUSL_VERSION=1.2.3
+ LIBMUSL_URL=https://www.musl-libc.org/releases/musl-$(LIBMUSL_VERSION).tar.gz
+ LIBMUSL_PATCHDIR=$(LIBMUSL_BASE)/patches
++LIBMUSL_ARCHIVE:=$(wildcard $(LIBMUSL_BASE)/musl-$(LIBMUSL_VERSION).tar.gz)
++ifneq ($(LIBMUSL_ARCHIVE),)
++$(eval $(call unarchive,libmusl,$(LIBMUSL_ARCHIVE)))
++else
+ $(eval $(call fetch,libmusl,$(LIBMUSL_URL)))
++endif
+ $(eval $(call patch,libmusl,$(LIBMUSL_PATCHDIR),musl-$(LIBMUSL_VERSION)))
+ 
+ ################################################################################

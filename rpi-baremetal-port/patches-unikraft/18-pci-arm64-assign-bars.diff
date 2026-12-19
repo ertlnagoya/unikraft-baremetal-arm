@@ -1,0 +1,386 @@
+diff --git a/drivers/ukbus/pci/arch/arm64/pci_bus.c b/drivers/ukbus/pci/arch/arm64/pci_bus.c
+index 9df2a0e..7492849 100644
+--- a/drivers/ukbus/pci/arch/arm64/pci_bus.c
++++ b/drivers/ukbus/pci/arch/arm64/pci_bus.c
+@@ -60,13 +60,150 @@
+ #include "../../pci_ecam.h"
+ 
+ #define DEVFN(dev, fn)   ((dev << PCI_FN_BIT_NBR) | fn)
+-#define SIZE_PER_PCI_DEV 0x20	/* legacy pci device size, no msi */
++
++#define PCI_BAR_IO		0x1
++#define PCI_BAR_IO_ADDR_MASK	(~0x3U)
++#define PCI_BAR_MEM_TYPE_MASK	0x6
++#define PCI_BAR_MEM_TYPE_64	0x4
++#define PCI_BAR_MEM_ADDR_MASK	(~0xfU)
++
++/* Next free addresses in the I/O and 32-bit memory windows of the host
++ * bridge (offsets from the window bases). Like Linux (PCIBIOS_MIN_IO), keep
++ * the first 4 KiB of I/O space free: some hosts (e.g., QEMU) do not decode
++ * an I/O BAR at address 0.
++ */
++#define PCI_IO_MIN		0x1000
++static __u64 pci_io_next = PCI_IO_MIN;
++static __u64 pci_mem_next;
++
++int pci_device_config_read(struct pci_device *dev, int where, int size,
++			   __u32 *val)
++{
++	UK_ASSERT(dev);
++	UK_ASSERT(val);
++
++	*val = 0;
++	return pci_generic_config_read(dev->addr.bus,
++				       DEVFN(dev->addr.devid, dev->addr.function),
++				       where, size, val);
++}
++
++/* Assign the BARs of a device from the windows of the host bridge, as no
++ * firmware did it for us. Each BAR is sized and placed at an address
++ * aligned to its size, as PCI requires. A legacy I/O BAR 0 (e.g., legacy
++ * virtio-pci) is returned in `dev->base`; memory BARs (e.g., modern
++ * virtio-pci) in `dev->bar_addr`/`dev->bar_size`.
++ */
++static void pci_assign_bars(struct pci_device *dev)
++{
++	__u8 devfn = DEVFN(dev->addr.devid, dev->addr.function);
++	__u8 bus = dev->addr.bus;
++	__u32 orig, mask, hi = 0;
++	__u64 size, addr, *next, limit;
++	__paddr_t cpu_base;
++	__u64 bus_base;
++	int i, reg, is64, isio;
++	__u16 cmd = PCI_COMMAND_MASTER, failed = 0;
++
++	for (i = 0; i < 6; i += is64 ? 2 : 1) {
++		reg = PCI_BASE_ADDRESS_0 + i * 4;
++		pci_generic_config_read(bus, devfn, reg, 4, &orig);
++		isio = orig & PCI_BAR_IO;
++		is64 = !isio &&
++		       (orig & PCI_BAR_MEM_TYPE_MASK) == PCI_BAR_MEM_TYPE_64;
++		if (is64 && i == 5)
++			break;
++
++		pci_generic_config_write(bus, devfn, reg, 4, ~0U);
++		pci_generic_config_read(bus, devfn, reg, 4, &mask);
++		if (isio) {
++			/* Upper 16 bits may read as 0 (16-bit I/O decode) */
++			mask &= PCI_BAR_IO_ADDR_MASK;
++			mask |= 0xffff0000;
++			size = (__u32)(~mask + 1);
++		} else if (is64) {
++			mask &= PCI_BAR_MEM_ADDR_MASK;
++			pci_generic_config_write(bus, devfn, reg + 4, 4, ~0U);
++			pci_generic_config_read(bus, devfn, reg + 4, 4, &hi);
++			size = ~(((__u64)hi << 32) | mask) + 1;
++		} else {
++			mask &= PCI_BAR_MEM_ADDR_MASK;
++			size = (__u32)(~mask + 1);
++		}
++		if ((isio && mask == 0xffff0000) ||
++		    (!isio && !mask && (!is64 || !hi))) {
++			/* BAR not implemented */
++			pci_generic_config_write(bus, devfn, reg, 4, orig);
++			is64 = 0;
++			continue;
++		}
++
++		if (isio) {
++			next = &pci_io_next;
++			limit = pcw.pci_device_limit;
++			cpu_base = pcw.pci_device_base;
++			bus_base = pcw.pci_io_bus;
++		} else {
++			next = &pci_mem_next;
++			limit = pcw.pci_mem_limit;
++			cpu_base = pcw.pci_mem_base;
++			bus_base = pcw.pci_mem_bus;
++		}
++
++		/* Align the bus address, not just the offset in the window */
++		addr = ALIGN_UP(bus_base + *next, size) - bus_base;
++		if (!limit || addr + size > limit) {
++			uk_pr_err("PCI %02x:%02x.%02x: No room for %s BAR %d (%"__PRIu64" bytes)\n",
++				  (int)bus, (int)dev->addr.devid,
++				  (int)dev->addr.function, isio ? "I/O" : "memory",
++				  i, size);
++			pci_generic_config_write(bus, devfn, reg, 4, 0);
++			if (is64)
++				pci_generic_config_write(bus, devfn, reg + 4,
++							 4, 0);
++			/* Keep this kind of decoding off: the BAR is not placed */
++			failed |= isio ? PCI_COMMAND_IO : PCI_COMMAND_MEMORY;
++			continue;
++		}
++		cmd |= isio ? PCI_COMMAND_IO : PCI_COMMAND_MEMORY;
++		*next = addr + size;
++
++		pci_generic_config_write(bus, devfn, reg, 4,
++					 (__u32)(bus_base + addr));
++		if (is64)
++			pci_generic_config_write(bus, devfn, reg + 4, 4,
++					(__u32)((bus_base + addr) >> 32));
++		addr += cpu_base;
++		uk_pr_info("PCI %02x:%02x.%02x: %s BAR %d at 0x%"__PRIx64" (%"__PRIu64" bytes)\n",
++			   (int)bus, (int)dev->addr.devid,
++			   (int)dev->addr.function, isio ? "I/O" : "memory",
++			   i, addr, size);
++
++		if (isio) {
++			if (i == 0)
++				dev->base = addr;
++			continue;
++		}
++
++#if CONFIG_LIBUKPAGING
++		addr = uk_bus_pf_devmap(addr, size);
++		if (unlikely(PTRISERR(addr))) {
++			uk_pr_err("Could not map BAR %d (%d)\n", i,
++				  PTR2ERR(addr));
++			continue;
++		}
++#endif /* CONFIG_LIBUKPAGING */
++		dev->bar_addr[i] = addr;
++		dev->bar_size[i] = size;
++	}
++
++	pci_generic_config_write(bus, devfn, PCI_COMMAND, 2, cmd & ~failed);
++}
+ 
+ static int arch_pci_driver_add_device(struct pci_driver *drv,
+ 					struct pci_address *addr,
+ 					struct pci_device_id *devid,
+ 					int irq,
+-					__u64 base,
+ 					struct uk_alloc *pha)
+ {
+ 	struct pci_device *dev;
+@@ -91,16 +228,20 @@ static int arch_pci_driver_add_device(struct pci_driver *drv,
+ 	memcpy(&dev->addr, addr,  sizeof(dev->addr));
+ 	dev->drv = drv;
+ 
++	pci_assign_bars(dev);
++
+ #if CONFIG_LIBUKPAGING
+-	/* TODO Properly query the BAR size */
+-	base = uk_bus_pf_devmap(base, __PAGE_SIZE);
+-	if (unlikely(PTRISERR(base))) {
+-		uk_pr_err("Could not map device (%d)\n", PTR2ERR(base));
+-		return PTR2ERR(base);
++	if (dev->base) {
++		/* TODO Properly query the BAR size */
++		dev->base = uk_bus_pf_devmap(dev->base, __PAGE_SIZE);
++		if (unlikely(PTRISERR(dev->base))) {
++			uk_pr_err("Could not map device (%d)\n",
++				  PTR2ERR(dev->base));
++			return PTR2ERR(dev->base);
++		}
+ 	}
+ #endif /* CONFIG_LIBUKPAGING */
+ 
+-	dev->base = base;
+ 	dev->irq = irq;
+ 	uk_pr_info("pci dev base(0x%lx) irq(%ld)\n", dev->base, dev->irq);
+ 
+@@ -127,7 +268,6 @@ int arch_pci_probe(struct uk_alloc *pha)
+ 	__u32 bus;
+ 	__u8 dev;
+ 	int irq, pin = 0;
+-	__u64 base;
+ 	int found_pci_device = 0;
+ 	struct fdt_phandle_args out_irq;
+ 	fdt32_t fdtaddr[3];
+@@ -172,12 +312,8 @@ int arch_pci_probe(struct uk_alloc *pha)
+ 				pci_generic_config_write(bus, 0, PCI_COMMAND, 2, PCI_COMMAND_INTX_DISABLE);
+ 				pci_generic_config_write(bus, 0, PCI_COMMAND, 2, PCI_COMMAND_IO);
+ 				continue;
+-			} else {
+-				base = pcw.pci_device_base + (bus << 5 | dev)*SIZE_PER_PCI_DEV;
+-				pci_generic_config_write(bus, DEVFN(dev, 0), PCI_COMMAND, 2, PCI_COMMAND_INTX_DISABLE);
+-				pci_generic_config_write(bus, DEVFN(dev, 0), PCI_BASE_ADDRESS_0, 4, (bus << 5 | dev)*SIZE_PER_PCI_DEV);
+-				pci_generic_config_write(bus, DEVFN(dev, 0), PCI_COMMAND, 2, PCI_COMMAND_MASTER | PCI_COMMAND_IO);
+ 			}
++			/* BARs are assigned in arch_pci_driver_add_device() */
+ 
+ 			drv = pci_find_driver(&devid);
+ 			if (!drv) {
+@@ -199,7 +335,7 @@ int arch_pci_probe(struct uk_alloc *pha)
+ 			/* Translate IRQ number */
+ 			irq = GIC_SPI_BASE + out_irq.args[1];
+ 
+-			arch_pci_driver_add_device(drv, &addr, &devid, irq, base, pha);
++			arch_pci_driver_add_device(drv, &addr, &devid, irq, pha);
+ 		}
+ 	}
+ 
+diff --git a/drivers/ukbus/pci/arch/x86_64/pci_bus.c b/drivers/ukbus/pci/arch/x86_64/pci_bus.c
+index 279e399..22b566d 100644
+--- a/drivers/ukbus/pci/arch/x86_64/pci_bus.c
++++ b/drivers/ukbus/pci/arch/x86_64/pci_bus.c
+@@ -53,6 +53,7 @@
+ 
+ #include <string.h>
+ 
++#include <errno.h>
+ #include <uk/arch/util.h>
+ #include <uk/print.h>
+ #include <uk/bus/pci.h>
+@@ -66,6 +67,29 @@
+ 		*(ret) = (type) _conf_data;				\
+ 	} while (0)
+ 
++int pci_device_config_read(struct pci_device *dev, int where, int size,
++			   __u32 *val)
++{
++	__u32 config_addr, data;
++
++	UK_ASSERT(dev);
++	UK_ASSERT(val);
++
++	if (unlikely((size != 1 && size != 2 && size != 4) ||
++		     (where & (size - 1))))
++		return -EINVAL;
++
++	config_addr = (PCI_ENABLE_BIT)
++			| (dev->addr.bus << PCI_BUS_SHIFT)
++			| (dev->addr.devid << PCI_DEVICE_SHIFT)
++			| (dev->addr.function << PCI_FUNCTION_SHIFT)
++			| (where & ~3);
++	uk_arch_x86_64_outl(PCI_CONFIG_ADDR, config_addr);
++	data = uk_arch_x86_64_inl(PCI_CONFIG_DATA) >> ((where & 3) * 8);
++	*val = (size == 4) ? data : data & ((1U << (size * 8)) - 1);
++	return 0;
++}
++
+ static inline int pci_driver_add_device(struct pci_driver *drv,
+ 					struct pci_address *addr,
+ 					struct pci_device_id *devid)
+diff --git a/drivers/ukbus/pci/exportsyms.uk b/drivers/ukbus/pci/exportsyms.uk
+index ca0612b..318f860 100644
+--- a/drivers/ukbus/pci/exportsyms.uk
++++ b/drivers/ukbus/pci/exportsyms.uk
+@@ -1 +1,2 @@
+ _pci_register_driver
++pci_device_config_read
+diff --git a/drivers/ukbus/pci/include/uk/bus/pci.h b/drivers/ukbus/pci/include/uk/bus/pci.h
+index a38ab91..1421165 100644
+--- a/drivers/ukbus/pci/include/uk/bus/pci.h
++++ b/drivers/ukbus/pci/include/uk/bus/pci.h
+@@ -159,8 +159,33 @@ struct pci_device {
+ 
+ 	unsigned long base;
+ 	unsigned long irq;
++
++	/* Memory BARs as assigned by the bus driver: address (usable by the
++	 * CPU) and size, or 0 if the BAR is absent or unassigned. Only the
++	 * arm64 (ECAM) bus driver assigns memory BARs; on x86_64 these
++	 * stay 0.
++	 */
++	__u64 bar_addr[6];
++	__u64 bar_size[6];
+ };
+ 
++/**
++ * Read from the configuration space of a PCI device.
++ *
++ * @param dev
++ *   The PCI device
++ * @param where
++ *   Offset in the configuration space, aligned to `size`
++ * @param size
++ *   Access size: 1, 2 or 4 bytes
++ * @param val
++ *   Location to store the value
++ * @return
++ *   0 on success, < 0 on error
++ */
++int pci_device_config_read(struct pci_device *dev, int where, int size,
++			   __u32 *val);
++
+ 
+ #define PCI_REGISTER_DRIVER(b)                  \
+ 	_PCI_REGISTER_DRIVER(__LIBNAME__, b)
+diff --git a/drivers/ukbus/pci/pci_ecam.c b/drivers/ukbus/pci/pci_ecam.c
+index ad5455b..1776758 100644
+--- a/drivers/ukbus/pci/pci_ecam.c
++++ b/drivers/ukbus/pci/pci_ecam.c
+@@ -146,15 +146,15 @@ static unsigned int pci_get_flags(const fdt32_t *addr)
+ 	unsigned int flags = 0;
+ 	__u32 w = fdt32_to_cpu(*addr);
+ 
+-	/* only IORESOURCE_IO is supported currently */
+ 	switch ((w >> 24) & 0x03) {
+ 	case 0x01:
+ 		flags |= IORESOURCE_IO;
+ 		break;
+ 	case 0x02: /* 32 bits */
+-	case 0x03: /* 64 bits */
++		flags |= IORESOURCE_MEM;
++		break;
++	case 0x03: /* 64 bits: not used for BAR assignment */
+ 	default:
+-		uk_pr_err("only supported pci ioresource flags\n");
+ 		break;
+ 	}
+ 
+@@ -166,7 +166,8 @@ static int gen_pci_parser_range(struct pci_range_parser *parser, int offset)
+ 	const int na = 3, ns = 2;
+ 	int rlen;
+ 
+-	parser->pna = fdt_address_cells(dtb, offset);
++	/* The CPU address in each entry has the parent's #address-cells */
++	parser->pna = fdt_address_cells(dtb, fdt_parent_offset(dtb, offset));
+ 	parser->np = parser->pna + na + ns;
+ 	parser->range = fdt_getprop(dtb, offset, "ranges", &rlen);
+ 	if (parser->range == NULL)
+@@ -474,17 +475,23 @@ static int gen_pci_probe(struct pf_device *pfdev __unused)
+ 		goto error_exit;
+ 	}
+ 
+-	do {
+-		pci_range_parser_one(&parser, &range, gen_pci_fdt);
+-		if (range.flags == IORESOURCE_IO) {
++	/* pci_range_parser_one() advances to the next entry by itself */
++	while (pci_range_parser_one(&parser, &range, gen_pci_fdt)) {
++		if (range.flags == IORESOURCE_IO && !pcw.pci_device_limit) {
+ 			pcw.pci_device_base = range.cpu_addr;
+ 			pcw.pci_device_limit = range.size;
+-			break;
++			pcw.pci_io_bus = range.pci_addr;
++		} else if (range.flags == IORESOURCE_MEM &&
++			   !pcw.pci_mem_limit) {
++			pcw.pci_mem_base = range.cpu_addr;
++			pcw.pci_mem_bus = range.pci_addr;
++			pcw.pci_mem_limit = range.size;
+ 		}
+-		parser.range += parser.np;
+-	} while (parser.range + parser.np <= parser.end);
++	}
+ 	uk_pr_info("generic pci range base(0x%lx),size(0x%lx)\n",
+ 				pcw.pci_device_base, pcw.pci_device_limit);
++	uk_pr_info("generic pci mem32 base(0x%lx),size(0x%lx)\n",
++		   pcw.pci_mem_base, pcw.pci_mem_limit);
+ 
+ 	return 0;
+ 
+diff --git a/drivers/ukbus/pci/pci_ecam.h b/drivers/ukbus/pci/pci_ecam.h
+index 12d5ba8..8abfc19 100644
+--- a/drivers/ukbus/pci/pci_ecam.h
++++ b/drivers/ukbus/pci/pci_ecam.h
+@@ -66,8 +66,14 @@ struct pci_config_window {
+ 	__u64			config_space_size;
+ 	struct bus_range br;
+ 	struct pci_ecam_ops		*ops;
+-	__paddr_t		pci_device_base;
+-	__u64			pci_device_limit;
++	/* I/O window, used to assign I/O BARs */
++	__paddr_t		pci_device_base;	/* CPU address */
++	__u64			pci_device_limit;	/* size */
++	__u64			pci_io_bus;		/* PCI bus address */
++	/* 32-bit memory window, used to assign memory BARs */
++	__paddr_t		pci_mem_base;	/* CPU address */
++	__u64			pci_mem_bus;	/* PCI bus address */
++	__u64			pci_mem_limit;	/* size */
+ };
+ 
+ struct fdt_phandle_args {

@@ -1,0 +1,75 @@
+diff --git a/plat/kvm/arm/rpi_bpt64.S b/plat/kvm/arm/rpi_bpt64.S
+index b71f5df..f3fca4b 100644
+--- a/plat/kvm/arm/rpi_bpt64.S
++++ b/plat/kvm/arm/rpi_bpt64.S
+@@ -11,12 +11,14 @@
+ 
+ /* ------------------ Memory Map of Raspberry Pi 4 and 5 -------------------
+  *
+- * Both boards have RAM from 0 and the first bank ends just below 1 GiB, at
+- * the VideoCore's carve-out (Pi 5: 0x3fc00000). The firmware loads the image,
+- * the DTB and the initrd into that bank, so the boot page tables map only
+- * this first GiB as RAM; memory above it is dropped by ukplat_mem_init().
++ * Both boards have RAM from 0. The first bank ends just below 1 GiB, at the
++ * VideoCore's carve-out (Pi 5: 0x3fc00000); boards with more memory continue
++ * at 1 GiB. The firmware loads the image, the DTB and the initrd into the
++ * first bank. The boot page tables map the first 3 GiB as RAM: the 3-4 GiB
++ * slot is the Pi 4's peripheral window, and RAM above 4 GiB is not used yet.
++ * Whatever the DTB reports beyond 3 GiB is dropped by ukplat_mem_init().
+  *
+- * 0x0000000000000000 - 0x000000003fffffff	RAM:            0 -   1GiB
++ * 0x0000000000000000 - 0x00000000bfffffff	RAM:            0 -   3GiB
+  * 0x00000000c0000000 - 0x00000000ffffffff	Pi 4 peripherals (low mode),
+  *						GIC-400 @ 0xff840000
+  * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high mode)
+@@ -39,8 +41,8 @@ bpt_unmap_mrd:
+ 	.quad	0x0000000000000000		/* 0 */
+ 	.quad	0x0000000000000000		/* 0 */
+ 	.quad	0x0000000000000000		/* Page-aligned */
+-	.quad	0x0000000040000000		/* 1 GiB of RAM */
+-	.quad	0x0000000000040000		/* Page count */
++	.quad	0x00000000c0000000		/* 3 GiB of RAM */
++	.quad	0x00000000000c0000		/* Page count */
+ 	.short	0x0000000000000000
+ 	.short	0x0000000000000010		/* UKPLAT_MEMRF_UNMAP */
+ 	.space	36
+@@ -66,7 +68,7 @@ arm64_bpt_l3_pt0:
+ /* L2: 0 - 512GiB (1GiB / entry)
+  *
+  * 0x0000000000000000 - 0x000000003fffffff	Table descriptor to l1_pt0
+- * 0x0000000040000000 - 0x00000000bfffffff	Unmapped
++ * 0x0000000040000000 - 0x00000000bfffffff	RAM       @ 1GiB
+  * 0x00000000c0000000 - 0x00000000ffffffff	Pi 4 peripherals (low)
+  * 0x0000000100000000 - 0x000000043fffffff	Unmapped
+  * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high)
+@@ -77,7 +79,7 @@ arm64_bpt_l3_pt0:
+ .align 12
+ arm64_bpt_l2_pt0:
+ 	ur_pte  arm64_bpt_l1_pt0, UK_ARCH_ARM64_PTE_TYPE_TABLE
+-	pte_zero	0x0000000040000000, 2
++	pte_fill	0x0000000040000000, 2, 2, PTE_BLOCK_NORMAL_RW
+ 	pte_fill	0x00000000c0000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
+ 	pte_zero	0x0000000100000000, 13
+ 	pte_fill	0x0000000440000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
+@@ -88,8 +90,8 @@ arm64_bpt_l2_pt0:
+ #if CONFIG_HAVE_PAGING
+ /* L2: 255.5 TiB - 256TiB (1GiB / entry)
+  *
+- * 0x0000ff8000000000 - 0x0000ff803fffffff	Direct-mapped RAM (first GiB)
+- * 0x0000ff8040000000 - 0x0000ffffffffffff	Unmapped
++ * 0x0000ff8000000000 - 0x0000ff80bfffffff	Direct-mapped RAM (first 3 GiB)
++ * 0x0000ff80c0000000 - 0x0000ffffffffffff	Unmapped
+  *
+  * Unlike under a VMM, the direct map must not cover the peripheral windows:
+  * as Normal memory they could be read speculatively, which real devices
+@@ -97,8 +99,8 @@ arm64_bpt_l2_pt0:
+  */
+ .align 12
+ arm64_bpt_l2_pt511:
+-	pte_fill	0x0000000000000000, 1, 2, PTE_BLOCK_NORMAL_RW
+-	pte_zero	0x0000000040000000, 511
++	pte_fill	0x0000000000000000, 3, 2, PTE_BLOCK_NORMAL_RW
++	pte_zero	0x00000000c0000000, 509
+ #endif /* CONFIG_HAVE_PAGING */
+ 
+ /* L1: 0 - 1GiB (2MiB / entry)

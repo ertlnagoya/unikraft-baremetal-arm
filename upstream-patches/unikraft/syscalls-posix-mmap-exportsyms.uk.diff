@@ -1,0 +1,9 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/posix-mmap/exportsyms.uk
++++ /tmp/uk-workspace/unikraft/lib/posix-mmap/exportsyms.uk
+@@ -4,3 +4,6 @@
+ madvise
+ mlock
+ msync
++munlock
++mlockall
++munlockall

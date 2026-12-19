@@ -1,0 +1,23 @@
+--- /dev/fd/63	2026-05-08 07:31:48.547001647 +0000
++++ /tmp/uk-workspace/unikraft/lib/posix-process/arch/arm64/signal.S	2026-05-08 06:45:22.205000319 +0000
+@@ -34,7 +34,9 @@
+ 	 * Save uk sysctx                                                    *
+ 	 *───────────────────────────────────────────────────────────────────*/
+ 	sub sp, sp, #UK_LCPU_SYSCTX_SIZE  /* reserve space for ukarch sysctx */
+-	and sp, sp, #~0xf                         /* mare sure we're aligned */
++	mov x16, sp
++	and x16, x16, #~0xf
++	mov sp, x16                  /* aligned sp (Unikraft port WA) */
+ 	mov x0, sp                                /* prepare args */
+ 	bl	UK_LCPU_SYSCTX_STORE_FNSYM	/* save uk sysctx */
+ 
+@@ -52,7 +54,8 @@
+ 	mov	x21, sp
+ 
+ 	/* Align auxsp */
+-	and	x11, sp, #~(UKARCH_AUXSP_ALIGN - 1)
++	mov	x11, sp
++	and	x11, x11, #~(UKARCH_AUXSP_ALIGN - 1) /* (Unikraft port WA) */
+ 	str	x11, [x10]
+ 
+ 	/*───────────────────────────────────────────────────────────────────*

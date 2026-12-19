@@ -1,0 +1,12 @@
+# nginx: strerrordesc_np() is a glibc extension that musl does not have; use strerror()
+--- a/src/os/unix/ngx_errno.c
++++ b/src/os/unix/ngx_errno.c
+@@ -27,7 +27,7 @@
+     size_t       len;
+     const char  *msg;
+ 
+-    msg = strerrordesc_np(err);
++    msg = strerror(err);
+ 
+     if (msg == NULL) {
+         msg = (char *) ngx_unknown_error.data;

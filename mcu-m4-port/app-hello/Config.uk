@@ -1,0 +1,14 @@
+### Invisible option for dependencies
+config APPHELLO_DEPENDENCIES
+	bool
+	default y
+	select LIBUKBOOT
+	select LIBUKDEBUG
+
+config APPHELLO
+	bool "hello"
+	default y
+	depends on ARCH_ARM_32
+	help
+	  Prints a greeting, the CPU ID register and the stack pointer, then
+	  returns from main() so that the platform shuts QEMU down.

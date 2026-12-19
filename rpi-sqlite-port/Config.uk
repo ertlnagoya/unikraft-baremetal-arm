@@ -1,0 +1,249 @@
+### Invisible option for dependencies
+config APPRPISQLITE_DEPENDENCIES
+	bool
+	default y
+	select LIBMUSL
+	select LIBUKBOOT
+	select LIBUKDEBUG
+	select LIBUKALLOC
+	select LIBUKALLOCBBUDDY
+	select LIBSYSCALL_SHIM
+	select LIBSYSCALL_SHIM_HANDLER
+	select LIBPOSIX_PROCESS
+	select LIBPOSIX_PROCESS_SIGNAL
+	select LIBPOSIX_TIME
+	select LIBUKMMAP
+	select LIBUKFS
+	select LIBUKFS_RAMFS
+	select LIBRAMFS
+	select LIBUKFILE_PSEUDO
+	select LIBPOSIX_TTY
+	select LIBPOSIX_TTY_STDIO
+	select LIBPOSIX_TTY_STDIN_NULL
+	select LIBPOSIX_TTY_STDOUT_SERIAL
+	select LIBUKPM
+
+config APPRPISQLITE
+	bool "SQLite + speedtest1 (Raspberry Pi bare metal)"
+	default y
+	depends on ARCH_ARM_64
+	help
+	  Runs the same SQLite and speedtest1 as app-ports/sqlite-port
+	  on Raspberry Pi 5 bare metal (P2).
+
+config APPRPISQLITE_MEMSTATS
+	bool "Report memory use and the time to main (resource comparison)"
+	default n
+	depends on APPRPISQLITE
+	select LIBUKALLOC_IFSTATS
+	select LIBUKALLOC_IFSTATS_GLOBAL
+	help
+	  Prints the time main was entered (from Unikraft start) and allocator statistics (amount
+	  allocated by boot processing, peak, number of allocations) in the result line. The statistics
+	  count on every allocation, so use them in an image separate from performance measurement.
+
+config APPRPISQLITE_TLSFSTATS
+	bool "Report TLSF's own memory statistics (used and peak)"
+	default n
+	depends on APPRPISQLITE && LIBUKBOOT_INITTLSF
+	help
+	  Used when TLSF is the default allocator (LIBUKBOOT_INITTLSF).
+	  Builds TLSF with TLSF_STATISTIC and, after speedtest1, prints the usage counted by TLSF
+	  and its peak (get_used_size and get_max_size, including block management
+	  information) in the result line. Because Unikraft's allocator statistics (IFSTATS) do not count
+	  TLSF's malloc path.
+
+config APPRPISQLITE_SSBS
+	bool "Disable the Speculative Store Bypass mitigation (PSTATE.SSBS = 1, experiment)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Sets SCTLR_EL1.DSSBS and PSTATE.SSBS before speedtest1
+	  (rpi-baremetal-port/include/ssbs.h). On both KVM and bare metal, Unikraft
+	  runs with SSBS = 0 (mitigated), while ordinary Linux processes run with SSBS = 1.
+	  For experiments measuring that difference. This removes the Spectre v4 mitigation.
+
+config APPRPISQLITE_SYSREGS
+	bool "Record EL1 system registers (SCTLR, TCR, MAIR, ACTLR, ...)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  To look for differences between bare metal and KVM, prints architectural registers readable
+	  from EL1 in the result line (and at the top of RAM).
+
+config APPRPISQLITE_ALIGN64
+	bool "Align every function to 64 bytes (all libraries, experiment)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Builds all libraries with -falign-functions=64. The bare-metal and
+	  KVM images are separate builds, so the same function sits at a different offset within 64 bytes
+	  (2026-10-24: SQLite functions were shifted by 0x30). For experiments checking whether differences in
+	  instruction fetch and branch prediction come from that placement.
+
+config APPRPISQLITE_ALIGN4K
+	bool "Align the functions of SQLite and speedtest1 to 4 KiB (experiment)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Builds this library with -falign-functions=4096. The bare-metal and KVM images
+	  are separate builds, and on 2026-10-29 speedtest1's main was at 0x283880 on bare
+	  metal and 0x40283260 on KVM: the low 12 bits differ. With SQLite's functions on
+	  4 KiB boundaries they are the same in both, which checks whether the branch
+	  predictor's indexing by low address bits makes bare metal slower. Only this library:
+	  for all libraries, musl's conditional branches go out of range at link time.
+
+config APPRPISQLITE_TICK_HZ
+	int "Periodic do-nothing interrupts per second during speedtest1 (0 = none, bare metal)"
+	default 0
+	depends on APPRPISQLITE && KVM_VMM_RPI
+	help
+	  ../rpi-baremetal-port/include/tick.h. Bare metal takes no interrupts during speedtest1,
+	  while Linux and KVM take timer interrupts all the time. On 2026-10-29 bare-metal writes
+	  stayed in the write streaming (no-allocate) mode without interrupts, so even writes that
+	  fit in the caches went to memory (ARM_NATIVE_BENCHMARK §4.4). Arms the EL1 physical
+	  timer to interrupt this many times a second, with a handler that only re-arms it.
+
+config APPRPISQLITE_SCATTER
+	int "Run speedtest1 on its own heap: 2 = 4 KiB pages in order, 3 = 16 KiB chunks scattered, 4 = interleaved over 1 GiB regions"
+	default 0
+	range 0 4
+	depends on APPRPISQLITE && LIBTLSF && ARCH_ARM_64
+	help
+	  Linux and KVM hand out 16 KiB pages scattered over RAM, bare metal one contiguous
+	  region. speedtest1 runs on a fresh TLSF heap of 448 MiB at 1 TiB, mapped with 4 KiB
+	  pages onto 7 physical blocks of 64 MiB, in order (2) or with its 16 KiB chunks in
+	  shuffled physical order (3) (../rpi-baremetal-port/include/remap.h,
+	  ARM_NATIVE_BENCHMARK §4.4). 4 takes chunks (SCATTER_CHUNK_KB) in turn from blocks in 7
+	  different 1 GiB regions, as the Pi 5 Linux interleaves its pages (§4.10). 1 is not used.
+
+config APPRPISQLITE_SCATTER_CHUNK_KB
+	int "Interleaving unit of SCATTER=4 in KiB (16, 64, 256 or 2048)"
+	default 16
+	depends on APPRPISQLITE_SCATTER = 4
+	help
+	  16 KiB is the page size of the Pi 5 Linux. 64 KiB and more are mapped with the contiguous
+	  bit, 2048 with 2 MiB blocks, so fewer TLB entries are needed.
+
+config APPRPISQLITE_ALIGNLIBS
+	bool "Place SQLite, musl and the allocator from a 2 MiB boundary (experiment)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Links the code of this library, musl, TLSF and ukalloc into one section that starts on
+	  a 2 MiB boundary (alignlibs.ld). Unlike ALIGN4K, the functions are not spread apart: these
+	  libraries are compiled the same way in the bare-metal and KVM builds, so every function in
+	  them gets the same low 21 address bits in both images, at the cost of up to 2 MiB of padding.
+
+config APPRPISQLITE_PMU
+	bool "Count PMU events around speedtest1 (cause analysis)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Counts PMU cycles and 3 events around speedtest1's main and prints them in the result
+	  line (and at the top of RAM) (rpi-baremetal-port/include/pmucount.h).
+
+config APPRPISQLITE_PMU_SET
+	int "Event set (1-15)"
+	default 1
+	range 1 15
+	depends on APPRPISQLITE_PMU
+
+config APPRPISQLITE_DSUPMU
+	bool "Count DSU PMU events around speedtest1 (cause analysis, needs a TF-A that allows it)"
+	default n
+	depends on APPRPISQLITE && KVM_VMM_RPI
+	help
+	  Counts the cluster's bus accesses, bus cycles and L3 events with the DSU PMU around
+	  speedtest1's main (rpi-baremetal-port/include/dsupmu.h). The Pi 5's stock TF-A does not
+	  allow writing these registers and the Pi hangs; boot with a TF-A that sets
+	  ACTLR_EL3/EL2.CLUSTERPMUEN (armstub= in tryboot.txt, ARM_NATIVE_BENCHMARK §4.8).
+
+config APPRPISQLITE_DSUPMU_LONG
+	bool "DSU PMU: event set for long runs (no BUS_CYCLES, which passes 2^32 in 20 s)"
+	default n
+	depends on APPRPISQLITE_DSUPMU
+
+config APPRPISQLITE_RESULT
+	bool "Leave the result in RAM for Linux to read after the reboot"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Leaves speedtest1's elapsed time at the top of RAM (rpi-baremetal-port/include/ukresult.h)
+	  for Linux to read with pi-result.py after the reboot. Real hardware only.
+
+config APPRPISQLITE_REBOOT
+	bool "Reboot when done"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Reboots via PSCI if speedtest1 succeeds (rc == 0). Used to return to the original Linux
+	  without human intervention after booting real hardware once with tryboot. On failure it does
+	  not reboot, so "returned on its own" serves as the sign of success.
+
+config APPRPISQLITE_DEFAULT_ARGS
+	string "Default arguments for speedtest1"
+	default "--memdb --size 100 --testset main"
+	depends on APPRPISQLITE
+	help
+	  The Pi firmware prepends words meant for Linux to the command line and
+	  puts them in argv. main_wrap.c treats everything from the first word starting with "--" as
+	  speedtest1's arguments, and if there is no such word it runs with these default arguments.
+
+config APPRPISQLITE_MEMSYS5
+	bool "Use SQLite's built-in arena allocator (MEMSYS5)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Defines SQLITE_ENABLE_MEMSYS5. When speedtest1 is given --heap SZ MIN,
+	  SQLite mallocs SZ bytes once at startup and does all later allocations
+	  itself within that block. The platform allocator (binary buddy in Unikraft)
+	  is almost entirely taken out of the path.
+
+config APPRPISQLITE_UART0
+	bool "Also print the console output on GPIO 14/15 (RP1 UART0)"
+	default n
+	depends on APPRPISQLITE && KVM_VMM_RPI
+	select LIBUKCONSOLE
+	help
+	  ../rpi-net-port/rpiuart0.c. Copies what goes to console 0 (debug UART) to UART0 on
+	  40-pin header pins 8 and 10 (115200 8N1), to read the whole speedtest1 output with
+	  a serial receiver. tryboot.txt needs pciex4_reset=0 (without it this is not used).
+
+config APPRPISQLITE_TIME_SIGNAL
+	bool "Signal progress by delays (for platforms without a console)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Busy-waits 2 seconds after entering main, and a further 4 seconds if speedtest1 fails,
+	  before finishing. In environments without a console, this lets progress be read from the
+	  externally measured time (used when macOS Virtualization.framework had no virtio console;
+	  no defconfig uses it now).
+
+config APPRPISQLITE_RAMFS_HOLES
+	bool "Check that file holes in the root ramfs read as zero (bug check)"
+	default n
+	depends on APPRPISQLITE
+	help
+	  Before speedtest1, extends a file in / (vfscore's ramfs) with ftruncate and by
+	  writing past its end, into a new buffer (with non-zero bytes left in freed heap
+	  memory) and into the old buffer after shrinking the file, and counts the bytes of
+	  each gap that do not read as zero (POSIX requires zero). Prints
+	  "P2: ramfs_holes truncate_new=N truncate_reuse=N write_new=N write_reuse=N".
+
+config RPI_HEAPSPREAD
+	bool "Spread the default heap over the 1 GiB regions of the Pi 5 DRAM"
+	default n
+	help
+	  ../rpi-baremetal-port/heapspread.c, ARM_NATIVE_BENCHMARK §4.10. Heap addresses stop
+	  being physical addresses.
+
+config RPI_HEAPSPREAD_MB
+	int "MiB taken from each region"
+	default 64
+	depends on RPI_HEAPSPREAD
+
+config RPI_HEAPSPREAD_CHUNK_KB
+	int "Interleaving unit in KiB (64 uses the contiguous bit)"
+	default 64
+	depends on RPI_HEAPSPREAD

@@ -1,0 +1,195 @@
+################################################################################
+# HAProxy 3.0.11 (single-process, poll backend) for Unikraft
+#
+# Source list = the full default OBJS list from haproxy's own Makefile
+# (no optional USE_* objects) + src/ev_poll.c (added by USE_POLL upstream).
+# ev_select.c is part of the default list; poll is preferred at runtime.
+#
+# USE_* feature macros: haproxy tests them with #ifdef, so "-DUSE_X=0" would
+# still ENABLE the feature. Only truly wanted features may be defined:
+#   USE_POLL         poll() event backend (lwip has no epoll)
+#   USE_GETADDRINFO  musl provides getaddrinfo()
+# Deliberately NOT defined: USE_EPOLL USE_THREAD USE_LINUX_SPLICE
+#   USE_CPU_AFFINITY USE_LIBCRYPT USE_BACKTRACE USE_TPROXY USE_NETFILTER
+#   USE_DL USE_RT USE_SHM_OPEN USE_OPENSSL USE_ZLIB USE_LUA USE_PCRE(2)
+################################################################################
+
+$(eval $(call addlib_s,apphaproxy,$(CONFIG_APPHAPROXY)))
+
+HAPROXY_DIR := $(APPHAPROXY_BASE)/src/haproxy
+
+# === Sources (haproxy Makefile default OBJS + ev_poll) ========================
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/acl.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/action.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/activity.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/applet.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/arg.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/auth.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/backend.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/base64.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cache.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgcond.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgdiag.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgparse-global.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgparse-listen.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgparse-tcp.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgparse-unix.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cfgparse.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/channel.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/check.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/chunk.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/cli.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/clock.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/compression.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/connection.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/debug.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/dgram.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/dict.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/dns.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/dns_ring.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/dynbuf.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/eb32sctree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/eb32tree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/eb64tree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ebimtree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ebistree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ebmbtree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ebsttree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ebtree.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/errors.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ev_select.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/event_hdl.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/extcheck.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/fcgi-app.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/fcgi.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/fd.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/filters.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/fix.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/flt_bwlim.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/flt_http_comp.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/flt_spoe.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/flt_trace.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/freq_ctr.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/frontend.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/guid.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/h1.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/h1_htx.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/h2.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/haproxy.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/hash.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/hpack-dec.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/hpack-enc.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/hpack-huff.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/hpack-tbl.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_acl.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_act.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_ana.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_client.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_conv.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_ext.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_fetch.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_htx.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/http_rules.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/htx.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/init.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lb_chash.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lb_fas.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lb_fwlc.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lb_fwrr.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lb_map.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lb_ss.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/listener.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/log.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/lru.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mailers.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/map.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mjson.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mqtt.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mux_fcgi.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mux_h1.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mux_h2.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mux_pt.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mworker-prog.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/mworker.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ncbuf.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/pattern.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/payload.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/peers.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/pipe.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/pool.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proto_rhttp.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proto_sockpair.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proto_tcp.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proto_udp.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proto_uxdg.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proto_uxst.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/protocol.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/proxy.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/queue.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/raw_sock.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/regex.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/resolvers.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ring.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/sample.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/server.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/server_state.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/session.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/sha1.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/shctx.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/signal.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/sink.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/sock.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/sock_inet.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/sock_unix.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stats-file.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stats-html.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stats-json.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stats-proxy.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stats.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stconn.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stick_table.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/stream.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/task.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/tcp_act.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/tcp_rules.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/tcp_sample.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/tcpcheck.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/thread.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/time.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/tools.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/trace.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/uri_auth.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/uri_normalizer.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/vars.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/version.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/wdt.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/xprt_handshake.c
+APPHAPROXY_SRCS-y += $(HAPROXY_DIR)/src/ev_poll.c
+
+# === Include paths ============================================================
+APPHAPROXY_CINCLUDES-y += -I$(HAPROXY_DIR)/include
+APPHAPROXY_CINCLUDES-y += -I$(APPHAPROXY_BASE)/src-glue
+
+# === Compilation flags ========================================================
+APPHAPROXY_CFLAGS-y += -DCONFIG_HAPROXY_VERSION=\"3.0.11\"
+APPHAPROXY_CFLAGS-y += -DCONFIG_HAPROXY_DATE=\"2025/06/02\"
+APPHAPROXY_CFLAGS-y += -DUSE_POLL
+APPHAPROXY_CFLAGS-y += -DUSE_GETADDRINFO
+APPHAPROXY_CFLAGS-y += -D_GNU_SOURCE
+APPHAPROXY_CFLAGS-y += -fwrapv
+# Relax warnings (iterative porting)
+APPHAPROXY_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPHAPROXY_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPHAPROXY_CFLAGS-y += -Wno-unused-function -Wno-unused-label
+APPHAPROXY_CFLAGS-y += -Wno-format -Wno-format-security
+APPHAPROXY_CFLAGS-y += -Wno-implicit-function-declaration
+APPHAPROXY_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+APPHAPROXY_CFLAGS-y += -Wno-deprecated-declarations
+APPHAPROXY_CFLAGS-y += -Wno-pointer-sign -Wno-discarded-qualifiers
+APPHAPROXY_CFLAGS-y += -Wno-incompatible-pointer-types
+APPHAPROXY_CFLAGS-y += -Wno-pointer-arith -Wno-address-of-packed-member
+# xxhash pulls <arm_neon.h> whenever __ARM_NEON is defined, but the Unikraft
+# toolchain has no SIMD intrinsic headers (-nostdinc). Undefine the arch
+# macros so xxhash picks its scalar path (XXH_VECTOR=0 == XXH_SCALAR).
+APPHAPROXY_CFLAGS-y += -U__ARM_NEON -U__ARM_NEON__ -DXXH_VECTOR=0

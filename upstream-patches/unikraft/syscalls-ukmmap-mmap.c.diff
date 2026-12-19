@@ -1,0 +1,33 @@
+--- /tmp/uk-workspace.orig/unikraft/lib/ukmmap/mmap.c
++++ /tmp/uk-workspace/unikraft/lib/ukmmap/mmap.c
+@@ -195,3 +195,30 @@
+ 	UK_WARN_STUBBED();
+ 	return 0;
+ }
++
++UK_SYSCALL_R_DEFINE(int, mlock, const void*, addr, size_t, len)
++{
++	/* There is no swap and pages are never paged out to disk, so all
++	 * memory is permanently resident; the locking guarantee that
++	 * mlock() asks for always holds.
++	 */
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, munlock, const void*, addr, size_t, len)
++{
++	/* See mlock() */
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, mlockall, int, flags)
++{
++	/* See mlock() */
++	return 0;
++}
++
++UK_SYSCALL_R_DEFINE(int, munlockall)
++{
++	/* See mlock() */
++	return 0;
++}

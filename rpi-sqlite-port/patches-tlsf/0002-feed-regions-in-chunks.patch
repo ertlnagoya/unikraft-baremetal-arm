@@ -1,0 +1,73 @@
+--- a/glue.c
++++ b/glue.c
+@@ -61,10 +61,46 @@
+  * failure, so map that onto the 0 / negative-errno convention of
+  * uk_alloc_addmem_func_t.
+  */
++/* TLSF 2.4.6 cannot manage blocks of 1 GiB or more (MAX_FLI is 30, so a free
++ * block of 2^30 bytes or larger maps outside the first-level index). Handing
++ * it a larger region, e.g. the single 3 GiB region of a `-m 3G` guest or the
++ * 2 GiB and 4 GiB banks of a Raspberry Pi 5, corrupts its metadata, and
++ * sqlite then faults on a NULL pointer. Feed regions in chunks of
++ * TLSF_CHUNK and leave a page between chunks, so that add_new_area() does not
++ * merge neighbouring chunks back into one oversized free block. A single
++ * allocation is therefore limited to a little under TLSF_CHUNK (512 MiB).
++ * Leftovers smaller than TLSF_MIN_AREA are dropped: process_area() subtracts
++ * its block headers from the size without checking, so a tiny area would
++ * underflow and corrupt the metadata.
++ */
++#define TLSF_CHUNK	(512UL << 20)
++#define TLSF_GAP	4096UL
++#define TLSF_MIN_AREA	4096UL
++
++static int uk_tlsf_addmem_one(struct uk_alloc *a, void *base, __sz size);
++
+ static int uk_tlsf_addmem(struct uk_alloc *a, void *base, __sz size)
+ {
++	__sz n;
++	int rc;
++
+ 	if (unlikely(!base || !size))
+ 		return -EINVAL;
++	while (size > TLSF_CHUNK + TLSF_GAP) {
++		rc = uk_tlsf_addmem_one(a, base, TLSF_CHUNK);
++		if (rc)
++			return rc;
++		base = (char *)base + TLSF_CHUNK + TLSF_GAP;
++		size -= TLSF_CHUNK + TLSF_GAP;
++	}
++	n = size;
++	if (n < TLSF_MIN_AREA)
++		return 0;
++	return uk_tlsf_addmem_one(a, base, n);
++}
++
++static int uk_tlsf_addmem_one(struct uk_alloc *a, void *base, __sz size)
++{
+ 	/* The pool pointer is the allocator struct plus its own size, the same
+ 	 * value uk_tlsf_malloc()/uk_tlsf_free() pass and the one handed to
+ 	 * init_memory_pool(). Passing the allocator struct itself makes TLSF
+@@ -95,12 +131,22 @@
+ 	uk_pr_info("Initialize tlsf allocator @ 0x%" __PRIuptr ", len %"
+ 			__PRIsz"\n", (uintptr_t)a, len);
+ 
+-	res = init_memory_pool(len - sizeof(*a), base + sizeof(*a));
++	/* The first chunk becomes the pool; the rest of the region is added in
++	 * chunks like any further region (see TLSF_CHUNK above). A rest of at
++	 * most TLSF_GAP bytes is not used.
++	 */
++	res = init_memory_pool(MIN(len, TLSF_CHUNK) - sizeof(*a),
++			       base + sizeof(*a));
+ 	if (res == (size_t)-1)
+ 		return NULL;
+ 
+ 	uk_alloc_init_malloc_ifmalloc(a, uk_tlsf_malloc, uk_tlsf_free,
+ 		NULL /* maxalloc */, NULL /* availmem */, uk_tlsf_addmem);
+ 
++	if (len > TLSF_CHUNK + TLSF_GAP &&
++	    uk_tlsf_addmem(a, (char *)base + TLSF_CHUNK + TLSF_GAP,
++			   len - TLSF_CHUNK - TLSF_GAP))
++		uk_pr_warn("tlsf: could not add the rest of the first region\n");
++
+ 	return a;
+ }

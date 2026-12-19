@@ -1,0 +1,958 @@
+--- a/Config.uk
++++ b/Config.uk
+@@ -40,6 +40,18 @@
+ 	  optimized routines) instead of the generic C versions. memcpy uses
+ 	  general-purpose registers only; memset uses SIMD (q registers) and
+ 	  DC ZVA, hence the FPSIMD dependency. memmove stays in C.
++
++config LIBMUSL_AARCH64_AOR_STRING
++	bool "Use the Arm Optimized Routines memcpy, memmove, memset and memcmp on aarch64"
++	default n
++	depends on ARCH_ARM_64 && FPSIMD
++	help
++	  Build memcpy and memmove from memcpy-advsimd.S, memset from memset.S
++	  and memcmp from memcmp.S of the Arm Optimized Routines
++	  (string/aarch64/aor/ in this library, v26.07), the routines glibc
++	  uses on aarch64. memcpy and memset use SIMD registers, hence the
++	  FPSIMD dependency. Takes precedence over LIBMUSL_AARCH64_ASM_STRING
++	  and LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE.
+ 
+ config LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE
+ 	bool "Use word-at-a-time memcmp and memmove on aarch64"
+--- a/Makefile.uk.musl.string
++++ b/Makefile.uk.musl.string
+@@ -21,7 +21,9 @@
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/index.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memccpy.c
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memchr.c
+-ifeq ($(CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE),y)
++ifeq ($(CONFIG_LIBMUSL_AARCH64_AOR_STRING),y)
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memcmp-aor.S|aor
++else ifeq ($(CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE),y)
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memcmp.c|fast
+ else
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memcmp.c
+@@ -98,12 +100,17 @@
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmove.c|arm
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memset.c|arm
+ else ifeq (arm64,$(CONFIG_UK_ARCH))
+-ifeq ($(CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE),y)
++ifeq ($(CONFIG_LIBMUSL_AARCH64_AOR_STRING),y)
++# memcpy and memmove both come from memcpy-aor.S
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memcpy-aor.S|aor
++else ifeq ($(CONFIG_LIBMUSL_AARCH64_FAST_MEMCMP_MEMMOVE),y)
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memmove.c|fast
+ else
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/memmove.c
+ endif
+-ifeq ($(CONFIG_LIBMUSL_AARCH64_ASM_STRING),y)
++ifeq ($(CONFIG_LIBMUSL_AARCH64_AOR_STRING),y)
++LIBMUSL_STRING_SRCS-y += $(LIBMUSL_BASE)/string/aarch64/memset-aor.S|aor
++else ifeq ($(CONFIG_LIBMUSL_AARCH64_ASM_STRING),y)
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/aarch64/memcpy.S|aarch64
+ LIBMUSL_STRING_SRCS-y += $(LIBMUSL)/src/string/aarch64/memset.S|aarch64
+ else
+--- /dev/null
++++ b/string/aarch64/memcpy-aor.S
+@@ -0,0 +1,9 @@
++/* memcpy and memmove from the Arm Optimized Routines (Unikraft lib-musl patch, LIBMUSL_AARCH64_AOR_STRING)
++ *
++ * aor/memcpy-advsimd.S (Advanced SIMD, unaligned accesses) handles overlap, so it provides both entry
++ * points. glibc's aarch64 memcpy and memmove come from the same routines. No BTI/PAC note in the image.
++ */
++#define WANT_GNU_PROPERTY 0
++#define __memcpy_aarch64_simd memcpy
++#define __memmove_aarch64_simd memmove
++#include "aor/memcpy-advsimd.S"
+--- /dev/null
++++ b/string/aarch64/memset-aor.S
+@@ -0,0 +1,4 @@
++/* memset from the Arm Optimized Routines (Unikraft lib-musl patch, LIBMUSL_AARCH64_AOR_STRING) */
++#define WANT_GNU_PROPERTY 0
++#define __memset_aarch64 memset
++#include "aor/memset.S"
+--- /dev/null
++++ b/string/aarch64/memcmp-aor.S
+@@ -0,0 +1,4 @@
++/* memcmp from the Arm Optimized Routines (Unikraft lib-musl patch, LIBMUSL_AARCH64_AOR_STRING) */
++#define WANT_GNU_PROPERTY 0
++#define __memcmp_aarch64 memcmp
++#include "aor/memcmp.S"
+--- /dev/null
++++ b/string/aarch64/aor/README
+@@ -0,0 +1,4 @@
++Arm Optimized Routines (https://github.com/ARM-software/optimized-routines), tag v26.07
++(commit 4be260a5117480382690c6d8c300bc784e927d76), string/aarch64/: asmdefs.h, memcpy-advsimd.S, memset.S,
++memcmp.S and LICENSE, unchanged. MIT OR Apache-2.0 WITH LLVM-exception (see LICENSE).
++Used by ../memcpy-aor.S, ../memset-aor.S and ../memcmp-aor.S (LIBMUSL_AARCH64_AOR_STRING).
+--- /dev/null
++++ b/string/aarch64/aor/LICENSE
+@@ -0,0 +1,249 @@
++MIT OR Apache-2.0 WITH LLVM-exception
++=====================================
++
++
++MIT License
++-----------
++
++Copyright (c) 1999-2022, Arm Limited.
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
++
++
++Apache-2.0 WITH LLVM-exception
++------------------------------
++
++                                Apache License
++                           Version 2.0, January 2004
++                        http://www.apache.org/licenses/
++
++    TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++
++    1. Definitions.
++
++      "License" shall mean the terms and conditions for use, reproduction,
++      and distribution as defined by Sections 1 through 9 of this document.
++
++      "Licensor" shall mean the copyright owner or entity authorized by
++      the copyright owner that is granting the License.
++
++      "Legal Entity" shall mean the union of the acting entity and all
++      other entities that control, are controlled by, or are under common
++      control with that entity. For the purposes of this definition,
++      "control" means (i) the power, direct or indirect, to cause the
++      direction or management of such entity, whether by contract or
++      otherwise, or (ii) ownership of fifty percent (50%) or more of the
++      outstanding shares, or (iii) beneficial ownership of such entity.
++
++      "You" (or "Your") shall mean an individual or Legal Entity
++      exercising permissions granted by this License.
++
++      "Source" form shall mean the preferred form for making modifications,
++      including but not limited to software source code, documentation
++      source, and configuration files.
++
++      "Object" form shall mean any form resulting from mechanical
++      transformation or translation of a Source form, including but
++      not limited to compiled object code, generated documentation,
++      and conversions to other media types.
++
++      "Work" shall mean the work of authorship, whether in Source or
++      Object form, made available under the License, as indicated by a
++      copyright notice that is included in or attached to the work
++      (an example is provided in the Appendix below).
++
++      "Derivative Works" shall mean any work, whether in Source or Object
++      form, that is based on (or derived from) the Work and for which the
++      editorial revisions, annotations, elaborations, or other modifications
++      represent, as a whole, an original work of authorship. For the purposes
++      of this License, Derivative Works shall not include works that remain
++      separable from, or merely link (or bind by name) to the interfaces of,
++      the Work and Derivative Works thereof.
++
++      "Contribution" shall mean any work of authorship, including
++      the original version of the Work and any modifications or additions
++      to that Work or Derivative Works thereof, that is intentionally
++      submitted to Licensor for inclusion in the Work by the copyright owner
++      or by an individual or Legal Entity authorized to submit on behalf of
++      the copyright owner. For the purposes of this definition, "submitted"
++      means any form of electronic, verbal, or written communication sent
++      to the Licensor or its representatives, including but not limited to
++      communication on electronic mailing lists, source code control systems,
++      and issue tracking systems that are managed by, or on behalf of, the
++      Licensor for the purpose of discussing and improving the Work, but
++      excluding communication that is conspicuously marked or otherwise
++      designated in writing by the copyright owner as "Not a Contribution."
++
++      "Contributor" shall mean Licensor and any individual or Legal Entity
++      on behalf of whom a Contribution has been received by Licensor and
++      subsequently incorporated within the Work.
++
++    2. Grant of Copyright License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      copyright license to reproduce, prepare Derivative Works of,
++      publicly display, publicly perform, sublicense, and distribute the
++      Work and such Derivative Works in Source or Object form.
++
++    3. Grant of Patent License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      (except as stated in this section) patent license to make, have made,
++      use, offer to sell, sell, import, and otherwise transfer the Work,
++      where such license applies only to those patent claims licensable
++      by such Contributor that are necessarily infringed by their
++      Contribution(s) alone or by combination of their Contribution(s)
++      with the Work to which such Contribution(s) was submitted. If You
++      institute patent litigation against any entity (including a
++      cross-claim or counterclaim in a lawsuit) alleging that the Work
++      or a Contribution incorporated within the Work constitutes direct
++      or contributory patent infringement, then any patent licenses
++      granted to You under this License for that Work shall terminate
++      as of the date such litigation is filed.
++
++    4. Redistribution. You may reproduce and distribute copies of the
++      Work or Derivative Works thereof in any medium, with or without
++      modifications, and in Source or Object form, provided that You
++      meet the following conditions:
++
++      (a) You must give any other recipients of the Work or
++          Derivative Works a copy of this License; and
++
++      (b) You must cause any modified files to carry prominent notices
++          stating that You changed the files; and
++
++      (c) You must retain, in the Source form of any Derivative Works
++          that You distribute, all copyright, patent, trademark, and
++          attribution notices from the Source form of the Work,
++          excluding those notices that do not pertain to any part of
++          the Derivative Works; and
++
++      (d) If the Work includes a "NOTICE" text file as part of its
++          distribution, then any Derivative Works that You distribute must
++          include a readable copy of the attribution notices contained
++          within such NOTICE file, excluding those notices that do not
++          pertain to any part of the Derivative Works, in at least one
++          of the following places: within a NOTICE text file distributed
++          as part of the Derivative Works; within the Source form or
++          documentation, if provided along with the Derivative Works; or,
++          within a display generated by the Derivative Works, if and
++          wherever such third-party notices normally appear. The contents
++          of the NOTICE file are for informational purposes only and
++          do not modify the License. You may add Your own attribution
++          notices within Derivative Works that You distribute, alongside
++          or as an addendum to the NOTICE text from the Work, provided
++          that such additional attribution notices cannot be construed
++          as modifying the License.
++
++      You may add Your own copyright statement to Your modifications and
++      may provide additional or different license terms and conditions
++      for use, reproduction, or distribution of Your modifications, or
++      for any such Derivative Works as a whole, provided Your use,
++      reproduction, and distribution of the Work otherwise complies with
++      the conditions stated in this License.
++
++    5. Submission of Contributions. Unless You explicitly state otherwise,
++      any Contribution intentionally submitted for inclusion in the Work
++      by You to the Licensor shall be under the terms and conditions of
++      this License, without any additional terms or conditions.
++      Notwithstanding the above, nothing herein shall supersede or modify
++      the terms of any separate license agreement you may have executed
++      with Licensor regarding such Contributions.
++
++    6. Trademarks. This License does not grant permission to use the trade
++      names, trademarks, service marks, or product names of the Licensor,
++      except as required for reasonable and customary use in describing the
++      origin of the Work and reproducing the content of the NOTICE file.
++
++    7. Disclaimer of Warranty. Unless required by applicable law or
++      agreed to in writing, Licensor provides the Work (and each
++      Contributor provides its Contributions) on an "AS IS" BASIS,
++      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++      implied, including, without limitation, any warranties or conditions
++      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++      PARTICULAR PURPOSE. You are solely responsible for determining the
++      appropriateness of using or redistributing the Work and assume any
++      risks associated with Your exercise of permissions under this License.
++
++    8. Limitation of Liability. In no event and under no legal theory,
++      whether in tort (including negligence), contract, or otherwise,
++      unless required by applicable law (such as deliberate and grossly
++      negligent acts) or agreed to in writing, shall any Contributor be
++      liable to You for damages, including any direct, indirect, special,
++      incidental, or consequential damages of any character arising as a
++      result of this License or out of the use or inability to use the
++      Work (including but not limited to damages for loss of goodwill,
++      work stoppage, computer failure or malfunction, or any and all
++      other commercial damages or losses), even if such Contributor
++      has been advised of the possibility of such damages.
++
++    9. Accepting Warranty or Additional Liability. While redistributing
++      the Work or Derivative Works thereof, You may choose to offer,
++      and charge a fee for, acceptance of support, warranty, indemnity,
++      or other liability obligations and/or rights consistent with this
++      License. However, in accepting such obligations, You may act only
++      on Your own behalf and on Your sole responsibility, not on behalf
++      of any other Contributor, and only if You agree to indemnify,
++      defend, and hold each Contributor harmless for any liability
++      incurred by, or claims asserted against, such Contributor by reason
++      of your accepting any such warranty or additional liability.
++
++    END OF TERMS AND CONDITIONS
++
++    APPENDIX: How to apply the Apache License to your work.
++
++      To apply the Apache License to your work, attach the following
++      boilerplate notice, with the fields enclosed by brackets "[]"
++      replaced with your own identifying information. (Don't include
++      the brackets!)  The text should be enclosed in the appropriate
++      comment syntax for the file format. We also recommend that a
++      file or class name and description of purpose be included on the
++      same "printed page" as the copyright notice for easier
++      identification within third-party archives.
++
++    Copyright [yyyy] [name of copyright owner]
++
++    Licensed under the Apache License, Version 2.0 (the "License");
++    you may not use this file except in compliance with the License.
++    You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++    Unless required by applicable law or agreed to in writing, software
++    distributed under the License is distributed on an "AS IS" BASIS,
++    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++    See the License for the specific language governing permissions and
++    limitations under the License.
++
++
++--- LLVM Exceptions to the Apache 2.0 License ----
++
++As an exception, if, as a result of your compiling your source code, portions
++of this Software are embedded into an Object form of such source code, you
++may redistribute such embedded portions in such Object form without complying
++with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
++
++In addition, if you combine or link compiled forms of this Software with
++software that is licensed under the GPLv2 ("Combined Software") and if a
++court of competent jurisdiction determines that the patent provision (Section
++3), the indemnity provision (Section 9) or other Section of the License
++conflicts with the conditions of the GPLv2, you may retroactively and
++prospectively choose to deem waived or otherwise exclude such Section(s) of
++the License, but only in their entirety and only with respect to the Combined
++Software.
+--- /dev/null
++++ b/string/aarch64/aor/asmdefs.h
+@@ -0,0 +1,91 @@
++/*
++ * Macros for asm code.  AArch64 version.
++ *
++ * Copyright (c) 2019-2025, Arm Limited.
++ * SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
++ */
++
++#ifndef _ASMDEFS_H
++#define _ASMDEFS_H
++
++/* Set the line separator for the assembler.  */
++#if defined (__APPLE__)
++# define SEP %%
++# define PREF _
++#else
++# define SEP ;
++# define PREF
++#endif
++
++/* Branch Target Identitication support.  */
++#define BTI_C		hint	34
++#define BTI_J		hint	36
++/* Return address signing support (pac-ret).  */
++#define PACIASP		hint	25 SEP .cfi_negate_ra_state
++#define AUTIASP		hint	29 SEP .cfi_negate_ra_state
++
++/* GNU_PROPERTY_AARCH64_* macros from elf.h.  */
++#define FEATURE_1_AND 0xc0000000
++#define FEATURE_1_BTI 1
++#define FEATURE_1_PAC 2
++
++/* Add a NT_GNU_PROPERTY_TYPE_0 note.  */
++#define GNU_PROPERTY(type, value)	\
++  .section .note.gnu.property, "a"  SEP \
++  .p2align 3			    SEP \
++  .word 4			    SEP \
++  .word 16			    SEP \
++  .word 5			    SEP \
++  .asciz "GNU"			    SEP \
++  .word type			    SEP \
++  .word 4			    SEP \
++  .word value			    SEP \
++  .word 0			    SEP \
++  .text
++
++/* If set then the GNU Property Note section will be added to
++   mark objects to support BTI and PAC-RET.  */
++#ifndef WANT_GNU_PROPERTY
++#define WANT_GNU_PROPERTY 1
++#endif
++
++#if WANT_GNU_PROPERTY
++/* Add property note with supported features to all asm files.  */
++GNU_PROPERTY (FEATURE_1_AND, FEATURE_1_BTI|FEATURE_1_PAC)
++#endif
++
++#define ENTRY_ALIGN(name, alignment)	\
++  .align alignment		    SEP \
++  ENTRY_ALIAS(name)		    SEP \
++  .cfi_startproc		    SEP \
++  BTI_C
++
++#define ENTRY(name)	ENTRY_ALIGN(name, 6)
++
++#if defined (__APPLE__)
++/* Darwin is an underscore platform, symbols need an extra _ prefix.  */
++# define ENTRY_ALIAS(name)	\
++  .global _ ## name	    SEP \
++  _ ## name:
++
++# define END(name)	.cfi_endproc
++#elif defined (_WIN32) || defined (__CYGWIN__)
++# define ENTRY_ALIAS(name)	\
++  .global name		   SEP  \
++  name:
++
++# define END(name)	.cfi_endproc
++#else
++# define ENTRY_ALIAS(name)	\
++  .global name;			\
++  .type name,%function;		\
++  name:
++
++# define END(name)	\
++  .cfi_endproc;		\
++  .size name, .-name
++#endif
++
++#define L(l) .L ## l
++
++#endif
+--- /dev/null
++++ b/string/aarch64/aor/memcpy-advsimd.S
+@@ -0,0 +1,209 @@
++/*
++ * memcpy - copy memory area
++ *
++ * Copyright (c) 2019-2023, Arm Limited.
++ * SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
++ */
++
++/* Assumptions:
++ *
++ * ARMv8-a, AArch64, Advanced SIMD, unaligned accesses.
++ *
++ */
++
++#include "asmdefs.h"
++
++#define dstin	x0
++#define src	x1
++#define count	x2
++#define dst	x3
++#define srcend	x4
++#define dstend	x5
++#define A_l	x6
++#define A_lw	w6
++#define A_h	x7
++#define B_l	x8
++#define B_lw	w8
++#define B_h	x9
++#define C_lw	w10
++#define tmp1	x14
++
++#define A_q	q0
++#define B_q	q1
++#define C_q	q2
++#define D_q	q3
++#define E_q	q4
++#define F_q	q5
++#define G_q	q6
++#define H_q	q7
++
++/* This implementation handles overlaps and supports both memcpy and memmove
++   from a single entry point.  It uses unaligned accesses and branchless
++   sequences to keep the code small, simple and improve performance.
++
++   Copies are split into 3 main cases: small copies of up to 32 bytes, medium
++   copies of up to 128 bytes, and large copies.  The overhead of the overlap
++   check is negligible since it is only required for large copies.
++
++   Large copies use a software pipelined loop processing 64 bytes per iteration.
++   The source pointer is 16-byte aligned to minimize unaligned accesses.
++   The loop tail is handled by always copying 64 bytes from the end.
++*/
++
++ENTRY_ALIAS (__memmove_aarch64_simd)
++ENTRY (__memcpy_aarch64_simd)
++	add	srcend, src, count
++	cmp	count, 128
++	b.hi	L(copy_long)
++	add	dstend, dstin, count
++	cmp	count, 32
++	b.hi	L(copy32_128)
++	nop
++
++	/* Small copies: 0..32 bytes.  */
++	cmp	count, 16
++	b.lo	L(copy16)
++	ldr	A_q, [src]
++	ldr	B_q, [srcend, -16]
++	str	A_q, [dstin]
++	str	B_q, [dstend, -16]
++	ret
++
++	.p2align 4
++	/* Medium copies: 33..128 bytes.  */
++L(copy32_128):
++	ldp	A_q, B_q, [src]
++	ldp	C_q, D_q, [srcend, -32]
++	cmp	count, 64
++	b.hi	L(copy128)
++	stp	A_q, B_q, [dstin]
++	stp	C_q, D_q, [dstend, -32]
++	ret
++
++	.p2align 4
++	/* Copy 8-15 bytes.  */
++L(copy16):
++	tbz	count, 3, L(copy8)
++	ldr	A_l, [src]
++	ldr	A_h, [srcend, -8]
++	str	A_l, [dstin]
++	str	A_h, [dstend, -8]
++	ret
++
++	/* Copy 4-7 bytes.  */
++L(copy8):
++	tbz	count, 2, L(copy4)
++	ldr	A_lw, [src]
++	ldr	B_lw, [srcend, -4]
++	str	A_lw, [dstin]
++	str	B_lw, [dstend, -4]
++	ret
++
++	/* Copy 65..128 bytes.  */
++L(copy128):
++	ldp	E_q, F_q, [src, 32]
++	cmp	count, 96
++	b.ls	L(copy96)
++	ldp	G_q, H_q, [srcend, -64]
++	stp	G_q, H_q, [dstend, -64]
++L(copy96):
++	stp	A_q, B_q, [dstin]
++	stp	E_q, F_q, [dstin, 32]
++	stp	C_q, D_q, [dstend, -32]
++	ret
++
++	/* Copy 0..3 bytes using a branchless sequence.  */
++L(copy4):
++	cbz	count, L(copy0)
++	lsr	tmp1, count, 1
++	ldrb	A_lw, [src]
++	ldrb	C_lw, [srcend, -1]
++	ldrb	B_lw, [src, tmp1]
++	strb	A_lw, [dstin]
++	strb	B_lw, [dstin, tmp1]
++	strb	C_lw, [dstend, -1]
++L(copy0):
++	ret
++
++	.p2align 3
++	/* Copy more than 128 bytes.  */
++L(copy_long):
++	add	dstend, dstin, count
++
++	/* Use backwards copy if there is an overlap.  */
++	sub	tmp1, dstin, src
++	cmp	tmp1, count
++	b.lo	L(copy_long_backwards)
++
++	/* Copy 16 bytes and then align src to 16-byte alignment.  */
++	ldr	D_q, [src]
++	and	tmp1, src, 15
++	bic	src, src, 15
++	sub	dst, dstin, tmp1
++	add	count, count, tmp1	/* Count is now 16 too large.  */
++	ldp	A_q, B_q, [src, 16]
++	str	D_q, [dstin]
++	ldp	C_q, D_q, [src, 48]
++	subs	count, count, 128 + 16	/* Test and readjust count.  */
++	b.ls	L(copy64_from_end)
++L(loop64):
++	stp	A_q, B_q, [dst, 16]
++	ldp	A_q, B_q, [src, 80]
++	stp	C_q, D_q, [dst, 48]
++	ldp	C_q, D_q, [src, 112]
++	add	src, src, 64
++	add	dst, dst, 64
++	subs	count, count, 64
++	b.hi	L(loop64)
++
++	/* Write the last iteration and copy 64 bytes from the end.  */
++L(copy64_from_end):
++	ldp	E_q, F_q, [srcend, -64]
++	stp	A_q, B_q, [dst, 16]
++	ldp	A_q, B_q, [srcend, -32]
++	stp	C_q, D_q, [dst, 48]
++	stp	E_q, F_q, [dstend, -64]
++	stp	A_q, B_q, [dstend, -32]
++	ret
++
++	.p2align 4
++	nop
++
++	/* Large backwards copy for overlapping copies.
++	   Copy 16 bytes and then align srcend to 16-byte alignment.  */
++L(copy_long_backwards):
++	cbz	tmp1, L(copy0)
++	ldr	D_q, [srcend, -16]
++	and	tmp1, srcend, 15
++	bic	srcend, srcend, 15
++	sub	count, count, tmp1
++	ldp	A_q, B_q, [srcend, -32]
++	str	D_q, [dstend, -16]
++	ldp	C_q, D_q, [srcend, -64]
++	sub	dstend, dstend, tmp1
++	subs	count, count, 128
++	b.ls	L(copy64_from_start)
++
++L(loop64_backwards):
++	str	B_q, [dstend, -16]
++	str	A_q, [dstend, -32]
++	ldp	A_q, B_q, [srcend, -96]
++	str	D_q, [dstend, -48]
++	str	C_q, [dstend, -64]!
++	ldp	C_q, D_q, [srcend, -128]
++	sub	srcend, srcend, 64
++	subs	count, count, 64
++	b.hi	L(loop64_backwards)
++
++	/* Write the last iteration and copy 64 bytes from the start.  */
++L(copy64_from_start):
++	ldp	E_q, F_q, [src, 32]
++	stp	A_q, B_q, [dstend, -32]
++	ldp	A_q, B_q, [src]
++	stp	C_q, D_q, [dstend, -64]
++	stp	E_q, F_q, [dstin, 32]
++	stp	A_q, B_q, [dstin]
++	ret
++
++END (__memcpy_aarch64_simd)
++
+--- /dev/null
++++ b/string/aarch64/aor/memset.S
+@@ -0,0 +1,121 @@
++/*
++ * memset - fill memory with a constant byte
++ *
++ * Copyright (c) 2012-2024, Arm Limited.
++ * SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
++ */
++
++/* Assumptions:
++ *
++ * ARMv8-a, AArch64, Advanced SIMD, unaligned accesses.
++ *
++ */
++
++#include "asmdefs.h"
++
++#define dstin	x0
++#define val	x1
++#define valw	w1
++#define count	x2
++#define dst	x3
++#define dstend	x4
++#define zva_val	x5
++#define off	x3
++#define dstend2	x5
++
++ENTRY (__memset_aarch64)
++	dup	v0.16B, valw
++	cmp	count, 16
++	b.lo	L(set_small)
++
++	add	dstend, dstin, count
++	cmp	count, 64
++	b.hi	L(set_128)
++
++	/* Set 16..64 bytes.  */
++	mov	off, 48
++	and	off, off, count, lsr 1
++	sub	dstend2, dstend, off
++	str	q0, [dstin]
++	str	q0, [dstin, off]
++	str	q0, [dstend2, -16]
++	str	q0, [dstend, -16]
++	ret
++
++	.p2align 4
++	/* Set 0..15 bytes.  */
++L(set_small):
++	add	dstend, dstin, count
++	cmp	count, 4
++	b.lo	2f
++	lsr	off, count, 3
++	sub	dstend2, dstend, off, lsl 2
++	str	s0, [dstin]
++	str	s0, [dstin, off, lsl 2]
++	str	s0, [dstend2, -4]
++	str	s0, [dstend, -4]
++	ret
++
++	/* Set 0..3 bytes.  */
++2:	cbz	count, 3f
++	lsr	off, count, 1
++	strb	valw, [dstin]
++	strb	valw, [dstin, off]
++	strb	valw, [dstend, -1]
++3:	ret
++
++	.p2align 4
++L(set_128):
++	bic	dst, dstin, 15
++	cmp	count, 128
++	b.hi	L(set_long)
++	stp	q0, q0, [dstin]
++	stp	q0, q0, [dstin, 32]
++	stp	q0, q0, [dstend, -64]
++	stp	q0, q0, [dstend, -32]
++	ret
++
++	.p2align 4
++L(set_long):
++	str	q0, [dstin]
++	str	q0, [dst, 16]
++	tst	valw, 255
++	b.ne	L(no_zva)
++#ifndef SKIP_ZVA_CHECK
++	mrs	zva_val, dczid_el0
++	and	zva_val, zva_val, 31
++	cmp	zva_val, 4		/* ZVA size is 64 bytes.  */
++	b.ne	L(no_zva)
++#endif
++	stp	q0, q0, [dst, 32]
++	bic	dst, dstin, 63
++	sub	count, dstend, dst	/* Count is now 64 too large.  */
++	sub	count, count, 64 + 64	/* Adjust count and bias for loop.  */
++
++	/* Write last bytes before ZVA loop.  */
++	stp	q0, q0, [dstend, -64]
++	stp	q0, q0, [dstend, -32]
++
++	.p2align 4
++L(zva64_loop):
++	add	dst, dst, 64
++	dc	zva, dst
++	subs	count, count, 64
++	b.hi	L(zva64_loop)
++	ret
++
++	.p2align 3
++L(no_zva):
++	sub	count, dstend, dst	/* Count is 32 too large.  */
++	sub	count, count, 64 + 32	/* Adjust count and bias for loop.  */
++L(no_zva_loop):
++	stp	q0, q0, [dst, 32]
++	stp	q0, q0, [dst, 64]
++	add	dst, dst, 64
++	subs	count, count, 64
++	b.hi	L(no_zva_loop)
++	stp	q0, q0, [dstend, -64]
++	stp	q0, q0, [dstend, -32]
++	ret
++
++END (__memset_aarch64)
+--- /dev/null
++++ b/string/aarch64/aor/memcmp.S
+@@ -0,0 +1,186 @@
++/* memcmp - compare memory
++ *
++ * Copyright (c) 2013-2022, Arm Limited.
++ * SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception
++ */
++
++/* Assumptions:
++ *
++ * ARMv8-a, AArch64, Advanced SIMD, unaligned accesses.
++ */
++
++#include "asmdefs.h"
++
++#define src1	x0
++#define src2	x1
++#define limit	x2
++#define result	w0
++
++#define data1	x3
++#define data1w	w3
++#define data2	x4
++#define data2w	w4
++#define data3	x5
++#define data3w	w5
++#define data4	x6
++#define data4w	w6
++#define tmp	x6
++#define src1end	x7
++#define src2end	x8
++
++
++ENTRY (__memcmp_aarch64)
++	cmp	limit, 16
++	b.lo	L(less16)
++	ldp	data1, data3, [src1]
++	ldp	data2, data4, [src2]
++	ccmp	data1, data2, 0, ne
++	ccmp	data3, data4, 0, eq
++	b.ne	L(return2)
++
++	add	src1end, src1, limit
++	add	src2end, src2, limit
++	cmp	limit, 32
++	b.ls	L(last_bytes)
++	cmp	limit, 160
++	b.hs	L(loop_align)
++	sub	limit, limit, 32
++
++	.p2align 4
++L(loop32):
++	ldp	data1, data3, [src1, 16]
++	ldp	data2, data4, [src2, 16]
++	cmp	data1, data2
++	ccmp	data3, data4, 0, eq
++	b.ne	L(return2)
++	cmp	limit, 16
++	b.ls	L(last_bytes)
++
++	ldp	data1, data3, [src1, 32]
++	ldp	data2, data4, [src2, 32]
++	cmp	data1, data2
++	ccmp	data3, data4, 0, eq
++	b.ne	L(return2)
++	add	src1, src1, 32
++	add	src2, src2, 32
++L(last64):
++	subs	limit, limit, 32
++	b.hi	L(loop32)
++
++	/* Compare last 1-16 bytes using unaligned access.  */
++L(last_bytes):
++	ldp	data1, data3, [src1end, -16]
++	ldp	data2, data4, [src2end, -16]
++L(return2):
++	cmp	data1, data2
++	csel	data1, data1, data3, ne
++	csel	data2, data2, data4, ne
++
++	/* Compare data bytes and set return value to 0, -1 or 1.  */
++L(return):
++#ifndef __AARCH64EB__
++	rev	data1, data1
++	rev	data2, data2
++#endif
++	cmp	data1, data2
++	cset	result, ne
++	cneg	result, result, lo
++	ret
++
++	.p2align 4
++L(less16):
++	add	src1end, src1, limit
++	add	src2end, src2, limit
++	tbz	limit, 3, L(less8)
++	ldr	data1, [src1]
++	ldr	data2, [src2]
++	ldr	data3, [src1end, -8]
++	ldr	data4, [src2end, -8]
++	b	L(return2)
++
++	.p2align 4
++L(less8):
++	tbz	limit, 2, L(less4)
++	ldr	data1w, [src1]
++	ldr	data2w, [src2]
++	ldr	data3w, [src1end, -4]
++	ldr	data4w, [src2end, -4]
++	b	L(return2)
++
++L(less4):
++	tbz	limit, 1, L(less2)
++	ldrh	data1w, [src1]
++	ldrh	data2w, [src2]
++	cmp	data1w, data2w
++	b.ne	L(return)
++L(less2):
++	mov	result, 0
++	tbz	limit, 0, L(return_zero)
++	ldrb	data1w, [src1end, -1]
++	ldrb	data2w, [src2end, -1]
++	sub	result, data1w, data2w
++L(return_zero):
++	ret
++
++L(loop_align):
++	ldp	data1, data3, [src1, 16]
++	ldp	data2, data4, [src2, 16]
++	cmp	data1, data2
++	ccmp	data3, data4, 0, eq
++	b.ne	L(return2)
++
++	/* Align src2 and adjust src1, src2 and limit.  */
++	and	tmp, src2, 15
++	sub	tmp, tmp, 16
++	sub	src2, src2, tmp
++	add	limit, limit, tmp
++	sub	src1, src1, tmp
++	sub	limit, limit, 64 + 16
++
++	.p2align 4
++L(loop64):
++	ldr	q0, [src1, 16]
++	ldr	q1, [src2, 16]
++	subs	limit, limit, 64
++	ldr	q2, [src1, 32]
++	ldr	q3, [src2, 32]
++	eor	v0.16b, v0.16b, v1.16b
++	eor	v1.16b, v2.16b, v3.16b
++	ldr	q2, [src1, 48]
++	ldr	q3, [src2, 48]
++	umaxp	v0.16b, v0.16b, v1.16b
++	ldr	q4, [src1, 64]!
++	ldr	q5, [src2, 64]!
++	eor	v1.16b, v2.16b, v3.16b
++	eor	v2.16b, v4.16b, v5.16b
++	umaxp	v1.16b, v1.16b, v2.16b
++	umaxp	v0.16b, v0.16b, v1.16b
++	umaxp	v0.16b, v0.16b, v0.16b
++	fmov	tmp, d0
++	ccmp	tmp, 0, 0, hi
++	b.eq	L(loop64)
++
++	/* If equal, process last 1-64 bytes using scalar loop.  */
++	add	limit, limit, 64 + 16
++	cbz	tmp, L(last64)
++
++	/* Determine the 8-byte aligned offset of the first difference.  */
++#ifdef __AARCH64EB__
++	rev16	tmp, tmp
++#endif
++	rev	tmp, tmp
++	clz	tmp, tmp
++	bic	tmp, tmp, 7
++	sub	tmp, tmp, 48
++	ldr	data1, [src1, tmp]
++	ldr	data2, [src2, tmp]
++#ifndef __AARCH64EB__
++	rev	data1, data1
++	rev	data2, data2
++#endif
++	mov	result, 1
++	cmp	data1, data2
++	cneg	result, result, lo
++	ret
++
++END (__memcmp_aarch64)

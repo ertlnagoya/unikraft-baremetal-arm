@@ -1,0 +1,91 @@
+lib-lwip: set PSH at the end of a multi-vector write (LWIP_WRITEV_PSH, default y from 2026-11-06)
+(rpi-memcached-port, 2026-11-06. memcached answers a get with sendmsg of 3 vectors; lwIP sent every such answer without PSH,
+and the Linux client held each one in GRO for the 20 us gro_flush_timeout of Pi OS. Adds patches/0016, a diff to the lwIP core, and a
+check in Makefile.uk that stops the build when an existing build dir was fetched without it)
+
+diff --git a/Config.uk b/Config.uk
+index 4bad38f..2263310 100644
+--- a/Config.uk
++++ b/Config.uk
+@@ -317,6 +317,19 @@ config LWIP_TCP_TIMEWAIT_MAX
+ 		incoming segments, so a server that closes many connections
+ 		slows down. If non-zero, the oldest TIME_WAIT connection is
+ 		dropped when a new connection is allocated and this many exist.
++
++config LWIP_WRITEV_PSH
++	bool "Set PSH at the end of a multi-vector write (sendmsg, writev)"
++	default y
++	help
++		lwIP keeps TCP_WRITE_FLAG_MORE set for the last vector of a
++		multi-vector write, so the segment that ends it goes out
++		without PSH. Linux receivers then hold it in GRO until the next
++		flush (with napi_defer_hard_irqs and gro_flush_timeout, until
++		that timer). If enabled, the flags restart for every vector, as
++		Linux sets PSH at the end of each write (patches/0016).
++		Default from 2026-11-06; records before that were built
++		without it (set n to reproduce them).
+ endif
+ 
+ config LWIP_ICMP
+diff --git a/Makefile.uk b/Makefile.uk
+index cae20a5..e37fa2a 100644
+--- a/Makefile.uk
++++ b/Makefile.uk
+@@ -65,6 +65,16 @@ $(eval $(call patch,liblwip,$(LIBLWIP_PATCHDIR),$(LIBLWIP_ZIPNAME)))
+ ################################################################################
+ LIBLWIP_EXTRACTED=$(LIBLWIP_ORIGIN)/$(LIBLWIP_ZIPNAME)/src
+ 
++# patches/ are applied only when the sources are fetched, so a build dir fetched before patches/0016 was added does not have it,
++# and LWIP_WRITEV_PSH would silently do nothing there. Stop instead
++ifeq ($(CONFIG_LWIP_WRITEV_PSH),y)
++ifneq ($(wildcard $(LIBLWIP_EXTRACTED)/api/api_msg.c),)
++ifeq ($(shell grep -c LWIP_WRITEV_PSH $(LIBLWIP_EXTRACTED)/api/api_msg.c),0)
++$(error liblwip: $(LIBLWIP_EXTRACTED) was fetched before patches/0016 (LWIP_WRITEV_PSH); delete the liblwip directory of this build and build again)
++endif
++endif
++endif
++
+ ################################################################################
+ # Library includes
+ ################################################################################
+diff --git a/include/lwipopts.h b/include/lwipopts.h
+index b39ad12..3d00c22 100644
+--- a/include/lwipopts.h
++++ b/include/lwipopts.h
+@@ -199,6 +199,9 @@ void sys_free(void *ptr);
+ #if CONFIG_LWIP_TCP_TIMEWAIT_MAX
+ #define LWIP_TCP_TIMEWAIT_MAX CONFIG_LWIP_TCP_TIMEWAIT_MAX /* patches/0015 */
+ #endif
++#if CONFIG_LWIP_WRITEV_PSH
++#define LWIP_WRITEV_PSH 1 /* patches/0016 */
++#endif
+ #define MEMP_NUM_TCP_PCB_LISTEN CONFIG_LWIP_NUM_TCPLISTENERS /* max num of sim. TCP listeners */
+ 
+ #define TCP_SNDLOWAT (4 * TCP_MSS)
+diff --git a/patches/0016-api-writev-psh.patch b/patches/0016-api-writev-psh.patch
+new file mode 100644
+index 0000000..7dfd3cb
+--- /dev/null
++++ b/patches/0016-api-writev-psh.patch
+@@ -0,0 +1,21 @@
++Set PSH at the end of a multi-vector write (LWIP_WRITEV_PSH)
++
++lwip_netconn_do_writemore() initializes apiflags once, then ORs in TCP_WRITE_FLAG_MORE for every vector
++but the last. The flag stays set for the last vector, so tcp_write() never sets PSH and a sendmsg()/writev()
++with several vectors goes out without PSH. Linux GRO holds such a segment until its next flush (with
++napi_defer_hard_irqs/gro_flush_timeout, a timer of gro_flush_timeout). Restart apiflags for each vector.
++
++--- a/src/api/api_msg.c
+++++ b/src/api/api_msg.c
++@@ -1677,6 +1677,11 @@
++ #endif /* LWIP_SO_SNDTIMEO */
++   {
++     do {
+++#ifdef LWIP_WRITEV_PSH
+++      /* start every tcp_write() from the caller's flags: TCP_WRITE_FLAG_MORE set below for one vector must not stay
+++       * set for the last one, or tcp_write() never sets PSH on the end of a multi-vector write (sendmsg/writev) */
+++      apiflags = conn->current_msg->msg.w.apiflags;
+++#endif /* LWIP_WRITEV_PSH */
++       dataptr = (const u8_t *)conn->current_msg->msg.w.vector->ptr + conn->current_msg->msg.w.vector_off;
++       diff = conn->current_msg->msg.w.vector->len - conn->current_msg->msg.w.vector_off;
++       if (diff > 0xffffUL) { /* max_u16_t */

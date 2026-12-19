@@ -1,0 +1,44 @@
+diff --git a/plat/kvm/arm/rpi_bpt64.S b/plat/kvm/arm/rpi_bpt64.S
+--- a/plat/kvm/arm/rpi_bpt64.S
++++ b/plat/kvm/arm/rpi_bpt64.S
+@@ -32,8 +32,12 @@
+  * The device windows of the other board are mapped as well, so one image
+  * runs on both. Device memory is never accessed speculatively, so mapping a
+  * window with nothing behind it is harmless, and on the Pi 5 the 3-4 GiB
+- * window is RAM that this image does not use. The Pi 5's PCIe/RP1 windows
+- * (0x1f00000000 and up) are not mapped.
++ * window is RAM that this image does not use.
++ * 0x0000001c00000000 - 0x0000001c3fffffff	Pi 5 PCIe (RP1) outbound window as
++ *						left by the firmware with
++ *						pciex4_reset=0 (-> PCIe 0x80000000)
++ * 0x0000001f00000000 - 0x0000001f3fffffff	Pi 5 PCIe (RP1) outbound window as
++ *						Linux sets it up (-> PCIe 0)
+  *
+  * Notice: The page tables below use the Unikraft indexing convention (x86).
+  */
+@@ -78,7 +82,11 @@
+  * 0x0000000440000000 - 0x000000047fffffff	Pi 4 peripherals (high)
+  * 0x0000000480000000 - 0x0000000fffffffff	Unmapped
+  * 0x0000001000000000 - 0x000000107fffffff	Pi 5 peripherals
+- * 0x0000001080000000 - 0x0000007fffffffff	Unmapped
++ * 0x0000001080000000 - 0x0000001bffffffff	Unmapped
++ * 0x0000001c00000000 - 0x0000001c3fffffff	Pi 5 PCIe outbound window (firmware)
++ * 0x0000001c40000000 - 0x0000001effffffff	Unmapped
++ * 0x0000001f00000000 - 0x0000001f3fffffff	Pi 5 PCIe outbound window (Linux)
++ * 0x0000001f40000000 - 0x0000007fffffffff	Unmapped
+  */
+ .align 12
+ arm64_bpt_l2_pt0:
+@@ -90,7 +98,11 @@
+ 	pte_fill	0x0000000440000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
+ 	pte_zero	0x0000000480000000, 46
+ 	pte_fill	0x0000001000000000, 2, 2, PTE_BLOCK_DEVICE_nGnRE
+-	pte_zero	0x0000001080000000, 446
++	pte_zero	0x0000001080000000, 46
++	pte_fill	0x0000001c00000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
++	pte_zero	0x0000001c40000000, 11
++	pte_fill	0x0000001f00000000, 1, 2, PTE_BLOCK_DEVICE_nGnRE
++	pte_zero	0x0000001f40000000, 387
+ 
+ #if CONFIG_HAVE_PAGING
+ /* L2: 255.5 TiB - 256TiB (1GiB / entry)

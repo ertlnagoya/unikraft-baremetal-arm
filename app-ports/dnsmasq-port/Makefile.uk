@@ -1,0 +1,99 @@
+################################################################################
+# dnsmasq 2.91 for Unikraft (DNS-only, single-process)
+################################################################################
+
+$(eval $(call addlib_s,appdnsmasq,$(CONFIG_APPDNSMASQ)))
+
+# === Source registration =====================================================
+# dnsmasq 2.91 source files from src/ directory.
+# Upstream compiles ALL objects unconditionally; disabled features
+# (NO_DHCP, NO_TFTP, ...) turn the corresponding files into empty
+# translation units via #ifdef guards. We follow the same convention and
+# register the full upstream object list (Makefile "objs =") except:
+#   - netlink.c: requires <linux/rtnetlink.h> and a kernel rtnetlink
+#     socket; Unikraft v0.21 has neither (lib/posix-netlink is a skeleton
+#     without RTM_GETLINK/RTM_GETADDR). Replaced by shim/netlink_shim.c
+#     which enumerates interfaces straight from lwIP's netif list.
+
+DNSMASQ_DIR := $(APPDNSMASQ_BASE)/src
+
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/cache.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/rfc1035.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/util.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/option.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/forward.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/network.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dnsmasq.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dhcp.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/lease.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/rfc2131.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dbus.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/bpf.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/helper.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/tftp.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/log.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/conntrack.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dhcp6.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/rfc3315.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dhcp-common.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/outpacket.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/radv.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/slaac.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/auth.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/ipset.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/pattern.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/domain.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dnssec.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/blockdata.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/tables.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/loop.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/inotify.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/poll.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/rrfilter.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/edns0.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/arp.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/crypto.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/dump.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/ubus.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/metrics.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/domain-match.c
+APPDNSMASQ_SRCS-y += $(DNSMASQ_DIR)/nftset.c
+
+# --- Unikraft-specific shim (replaces netlink.c) ------------------------------
+APPDNSMASQ_SRCS-y += $(APPDNSMASQ_BASE)/shim/netlink_shim.c
+
+# === Include paths (CINCLUDES — Unikraft convention) =========================
+APPDNSMASQ_CINCLUDES-y += -I$(DNSMASQ_DIR)
+# minimal <linux/capability.h>, <linux/sockios.h>, <linux/version.h>
+# (lib-musl ships no kernel headers)
+APPDNSMASQ_CINCLUDES-y += -I$(APPDNSMASQ_BASE)/shim/include
+
+# === Compilation flags =======================================================
+# Feature disablement via dnsmasq's own NO_* convention (src/config.h).
+# HAVE_DBUS/HAVE_UBUS/HAVE_CONNTRACK/HAVE_DNSSEC/HAVE_NFTSET/HAVE_IDN are
+# off by default upstream and need no NO_* flag.
+APPDNSMASQ_CFLAGS-y += -DNO_DHCP        # also disables DHCP6
+APPDNSMASQ_CFLAGS-y += -DNO_TFTP
+APPDNSMASQ_CFLAGS-y += -DNO_SCRIPT      # no fork/exec of lease-change script
+APPDNSMASQ_CFLAGS-y += -DNO_AUTH
+APPDNSMASQ_CFLAGS-y += -DNO_IPSET
+APPDNSMASQ_CFLAGS-y += -DNO_LOOP
+APPDNSMASQ_CFLAGS-y += -DNO_DUMPFILE
+APPDNSMASQ_CFLAGS-y += -DNO_INOTIFY
+APPDNSMASQ_CFLAGS-y += -DNO_ID
+APPDNSMASQ_CFLAGS-y += -DVERSION='"2.91"'
+APPDNSMASQ_CFLAGS-y += -D_GNU_SOURCE
+# Unikraft compiles with `-U __linux__`, so config.h's platform detection
+# would fall through to "no platform". Select the Linux backend explicitly
+# (musl provides the Linux userspace API on Unikraft).
+APPDNSMASQ_CFLAGS-y += -DHAVE_LINUX_NETWORK
+APPDNSMASQ_CFLAGS-y += -DHAVE_GETOPT_LONG
+# Relax warnings
+APPDNSMASQ_CFLAGS-y += -Wno-unused-parameter -Wno-unused-variable
+APPDNSMASQ_CFLAGS-y += -Wno-unused-but-set-variable -Wno-unused-result
+APPDNSMASQ_CFLAGS-y += -Wno-format -Wno-implicit-function-declaration
+APPDNSMASQ_CFLAGS-y += -Wno-int-conversion -Wno-stringop-overflow
+APPDNSMASQ_CFLAGS-y += -Wno-deprecated-declarations
+APPDNSMASQ_CFLAGS-y += -Wno-pointer-sign -Wno-discarded-qualifiers
+APPDNSMASQ_CFLAGS-y += -Wno-incompatible-pointer-types
+APPDNSMASQ_CFLAGS-y += -Wno-maybe-uninitialized

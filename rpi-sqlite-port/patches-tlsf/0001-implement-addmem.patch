@@ -1,0 +1,45 @@
+--- a/glue.c
++++ b/glue.c
+@@ -50,6 +50,33 @@
+ 
+ /* initialization */
+ 
++/* Unikraft hands the allocator its first memory region through
++ * uk_alloc_init() and every further region through uk_alloc_addmem()
++ * (lib/ukboot/boot.c). This glue passed NULL for addmem, so every region
++ * after the first was dropped: with `-m 4G` the pool stayed at the size of
++ * the first region and sqlite failed with "Error code 7: out of memory".
++ * TLSF 2.4.6 already supports this through add_new_area(); wire it up.
++ *
++ * add_new_area() returns the usable size of the area it added, or 0 on
++ * failure, so map that onto the 0 / negative-errno convention of
++ * uk_alloc_addmem_func_t.
++ */
++static int uk_tlsf_addmem(struct uk_alloc *a, void *base, __sz size)
++{
++	if (unlikely(!base || !size))
++		return -EINVAL;
++	/* The pool pointer is the allocator struct plus its own size, the same
++	 * value uk_tlsf_malloc()/uk_tlsf_free() pass and the one handed to
++	 * init_memory_pool(). Passing the allocator struct itself makes TLSF
++	 * read its metadata from the wrong address; the guest then faults
++	 * during boot, which is what we saw.
++	 */
++	if (!add_new_area(base, size,
++			  (void *)((uintptr_t)a + sizeof(struct uk_alloc))))
++		return -ENOMEM;
++	return 0;
++}
++
+ struct uk_alloc *uk_tlsf_init(void *base, size_t len)
+ {
+ 	struct uk_alloc *a;
+@@ -73,7 +100,7 @@
+ 		return NULL;
+ 
+ 	uk_alloc_init_malloc_ifmalloc(a, uk_tlsf_malloc, uk_tlsf_free,
+-		NULL /* maxalloc */, NULL /* availmem */, NULL /* addmem */);
++		NULL /* maxalloc */, NULL /* availmem */, uk_tlsf_addmem);
+ 
+ 	return a;
+ }

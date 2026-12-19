@@ -1,0 +1,82 @@
+lib-lwip: put an upper limit on the number of TIME_WAIT connections (LWIP_TCP_TIMEWAIT_MAX, default 0 = no limit)
+(rpi-nginx-port, 2026-10-25. With LWIP_HEAP, MEMP_NUM_TCP_PCB has no effect, TIME_WAIT keeps accumulating for 2 minutes and reconnecting becomes slow.
+Adds patches/0015, a diff to the lwIP core)
+
+diff --git a/Config.uk b/Config.uk
+index b6deb02..4bad38f 100644
+--- a/Config.uk
++++ b/Config.uk
+@@ -306,6 +306,17 @@ config LWIP_NUM_TCPCON
+ config LWIP_NUM_TCPLISTENERS
+ 	int "Maximum number of simultaneous TCP listeners"
+ 	default 64
++
++config LWIP_TCP_TIMEWAIT_MAX
++	int "Maximum number of TCP connections kept in TIME_WAIT (0 = no limit)"
++	default 0
++	help
++		With the heap allocator (LWIP_HEAP), the pool limit
++		LWIP_NUM_TCPCON is not enforced, so connections in TIME_WAIT
++		pile up for 2 * TCP_MSL (2 minutes). lwIP walks this list for
++		incoming segments, so a server that closes many connections
++		slows down. If non-zero, the oldest TIME_WAIT connection is
++		dropped when a new connection is allocated and this many exist.
+ endif
+ 
+ config LWIP_ICMP
+diff --git a/include/lwipopts.h b/include/lwipopts.h
+index 5281b52..b39ad12 100644
+--- a/include/lwipopts.h
++++ b/include/lwipopts.h
+@@ -196,6 +196,9 @@ void sys_free(void *ptr);
+ #endif /* CONFIG_LWIP_WND_SCALE */
+ 
+ #define MEMP_NUM_TCP_PCB CONFIG_LWIP_NUM_TCPCON /* max num of sim. TCP connections */
++#if CONFIG_LWIP_TCP_TIMEWAIT_MAX
++#define LWIP_TCP_TIMEWAIT_MAX CONFIG_LWIP_TCP_TIMEWAIT_MAX /* patches/0015 */
++#endif
+ #define MEMP_NUM_TCP_PCB_LISTEN CONFIG_LWIP_NUM_TCPLISTENERS /* max num of sim. TCP listeners */
+ 
+ #define TCP_SNDLOWAT (4 * TCP_MSS)
+diff --git a/patches/0015-tcp-limit-timewait.patch b/patches/0015-tcp-limit-timewait.patch
+new file mode 100644
+index 0000000..efbffa9
+--- /dev/null
++++ b/patches/0015-tcp-limit-timewait.patch
+@@ -0,0 +1,36 @@
++Limit the number of TIME_WAIT pcbs (LWIP_TCP_TIMEWAIT_MAX)
++
++With MEMP_MEM_MALLOC, tcp_alloc() never fails, so tcp_kill_timewait() is
++never called and tcp_tw_pcbs grows without bound. Kill the oldest TIME_WAIT
++pcb when LWIP_TCP_TIMEWAIT_MAX of them exist.
++
++--- a/src/core/tcp.c
+++++ b/src/core/tcp.c
++@@ -1837,7 +1837,27 @@
++   struct tcp_pcb *pcb;
++ 
++   LWIP_ASSERT_CORE_LOCKED();
+++
+++#ifdef LWIP_TCP_TIMEWAIT_MAX
+++  /* Keep at most LWIP_TCP_TIMEWAIT_MAX pcbs in TIME_WAIT. With MEMP_MEM_MALLOC,
+++   * memp_malloc() does not fail when MEMP_NUM_TCP_PCB is reached, so the
+++   * oldest TIME_WAIT pcb below is never killed and tcp_tw_pcbs grows with the
+++   * connection rate times 2 * TCP_MSL. Every incoming segment that does not
+++   * match an active pcb walks that list, so a server that closes many
+++   * connections gets slower and slower. */
+++  {
+++    struct tcp_pcb *tw;
+++    u32_t n = 0;
++ 
+++    for (tw = tcp_tw_pcbs; tw != NULL && n < LWIP_TCP_TIMEWAIT_MAX; tw = tw->next) {
+++      n++;
+++    }
+++    if (n >= LWIP_TCP_TIMEWAIT_MAX) {
+++      tcp_kill_timewait();
+++    }
+++  }
+++#endif /* LWIP_TCP_TIMEWAIT_MAX */
+++
++   pcb = (struct tcp_pcb *)memp_malloc(MEMP_TCP_PCB);
++   if (pcb == NULL) {
++     /* Try to send FIN for all pcbs stuck in TF_CLOSEPEND first */

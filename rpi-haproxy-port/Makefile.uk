@@ -1,0 +1,28 @@
+################################################################################
+# rpi-haproxy-port — run HAProxy (app-ports/haproxy-port, as an L= library) on Pi 5 bare metal and
+# QEMU/KVM. What is here is the drivers (from ../rpi-net-port) and the bare-metal runner (runner.c)
+################################################################################
+
+$(eval $(call addlib_s,apprpihaproxy,y))
+
+APPRPIHAPROXY_SRCS-$(CONFIG_APPRPIHAPROXY_RUNNER) += $(APPRPIHAPROXY_BASE)/runner.c
+# TLSF's own statistics (APPRPIHAPROXY_TLSFSTATS). Enable TLSF_STATISTIC without modifying lib-tlsf
+LIBTLSF_CFLAGS-$(CONFIG_APPRPIHAPROXY_TLSFSTATS) += -DTLSF_STATISTIC=1
+APPRPIHAPROXY_SRCS-$(CONFIG_APPRPINET_RP1GEM) += $(APPRPIHAPROXY_BASE)/../rpi-net-port/rp1gem.c
+APPRPIHAPROXY_SRCS-$(CONFIG_APPRPINET_RPIRNG) += $(APPRPIHAPROXY_BASE)/../rpi-net-port/rpirng.c
+APPRPIHAPROXY_SRCS-$(CONFIG_APPRPINET_RPIWDT) += $(APPRPIHAPROXY_BASE)/../rpi-net-port/rpiwdt.c
+APPRPIHAPROXY_SRCS-$(CONFIG_APPRPINET_RAMLOG) += $(APPRPIHAPROXY_BASE)/../rpi-net-port/ramlog.c
+APPRPIHAPROXY_SRCS-$(CONFIG_APPRPINET_UART0) += $(APPRPIHAPROXY_BASE)/../rpi-net-port/rpiuart0.c
+APPRPIHAPROXY_CINCLUDES-$(CONFIG_APPRPINET_RP1GEM) += -I$(UK_PLAT_COMMON_BASE)/include
+APPRPIHAPROXY_CINCLUDES-y += -I$(APPRPIHAPROXY_BASE)/../rpi-baremetal-port/include
+
+# On bare metal, the firmware passes Linux's cmdline.txt (plus arguments it adds itself) via the DT bootargs, and ukboot
+# turns that into argv. HAProxy would take them as its own arguments, so main is wrapped and argv is replaced by the server
+# options (__wrap_main in runner.c). --wrap is added only to the final link (see ../rpi-nginx-port/Makefile.uk)
+ifeq ($(CONFIG_APPRPIHAPROXY_RUNNER),y)
+LDFLAGS-y += -Wl,--wrap=main
+endif
+
+# Spread the default heap over the Pi 5 DRAM regions (ARM_NATIVE_BENCHMARK §4.10)
+APPRPIHAPROXY_SRCS-$(CONFIG_RPI_HEAPSPREAD) += $(APPRPIHAPROXY_BASE)/../rpi-baremetal-port/heapspread.c
+APPRPIHAPROXY_CINCLUDES-$(CONFIG_RPI_HEAPSPREAD) += -I$(APPRPIHAPROXY_BASE)/../rpi-baremetal-port/include

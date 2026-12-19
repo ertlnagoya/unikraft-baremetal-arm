@@ -1,0 +1,21 @@
+################################################################################
+# nginx — app-ports/nginx-port on musl for a Cortex-M4 (QEMU mps2-an386)
+#
+# The source list and flags are taken from ../app-ports/nginx-port/Makefile.uk at
+# build time (only NGX_DIR is changed); the sources are those of nginx-port/src, unchanged.
+# The configuration and HTML are embedded as an initrd, made by mkinitrd.sh from
+# ../rpi-nginx-port/root/ (the same files as the Pi 5).
+################################################################################
+
+$(eval $(call addlib_s,appnginx,$(CONFIG_APPNGINX)))
+
+APPNGINX_PORT := $(APPNGINX_BASE)/../../app-ports/nginx-port
+$(shell mkdir -p $(APPNGINX_BUILD) && sed -e 's|^NGX_DIR := .*|NGX_DIR := $(APPNGINX_PORT)/src|' -e '/addlib_s/d' $(APPNGINX_PORT)/Makefile.uk > $(APPNGINX_BUILD)/nginx-port.mk)
+include $(APPNGINX_BUILD)/nginx-port.mk
+
+# nginx-port's ngx_auto_config.h was generated for 64-bit targets. Every value is
+# under #ifndef, so the ones that differ on 32-bit Arm are given here. off_t and
+# time_t stay 64-bit (musl)
+APPNGINX_CFLAGS-y += -DNGX_PTR_SIZE=4
+APPNGINX_CFLAGS-y += -DNGX_MAX_SIZE_T_VALUE=2147483647
+APPNGINX_CFLAGS-y += '-DNGX_SIZE_T_LEN=(sizeof("-2147483648") - 1)'
